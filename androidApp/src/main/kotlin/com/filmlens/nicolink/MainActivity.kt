@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     context = applicationContext,
                     filename = name,
                     filePath = path,
-                    presetId = UiPrefs.lazyFilmPresetId,
+                    presetId = "", // 预设由 LazyFilm 侧设置决定，NicoLink 不再传 id
                     filmId = edit?.filmId ?: "",
                     paperId = edit?.paperId ?: "",
                     wireJson = edit?.wire?.let {

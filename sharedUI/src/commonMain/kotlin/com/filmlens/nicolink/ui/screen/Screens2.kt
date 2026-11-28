@@ -340,7 +340,7 @@ fun PreviewScreen(nav: AppNav) {
                             setDataAndType(uri, if (photo.isVideo) photo.mimeType else "image/jpeg")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             putExtra("display_name", photo.displayName)
-                            putExtra("preset_id", UiPrefs.lazyFilmPresetId)
+                            putExtra("preset_id", "") // 预设由 LazyFilm 侧设置决定
                             putExtra("film_id", edit?.filmId ?: "")
                             putExtra("wire_json", edit?.wire?.let {
                                 com.filmlens.nicolink.film.WireJson.toJson(it).toString()
@@ -2487,9 +2487,8 @@ fun SettingsScreen(
     var devRaw by remember { mutableStateOf(UiPrefs.autoDevelopRaw) }
     var devPreset by remember { mutableStateOf(UiPrefs.autoDevelopPreset) }
     var showPresetPicker by remember { mutableStateOf(false) }
-    // 自动传 LazyFilm（跨应用）：开关 + 默认预设 id（手填，LazyFilm 侧 UserPresets id）
+    // 自动传 LazyFilm（跨应用）：只保留开关，套哪个预设由 LazyFilm 设置决定
     var lazySync by remember { mutableStateOf(UiPrefs.lazyFilmSyncEnabled) }
-    var lazyPreset by remember { mutableStateOf(UiPrefs.lazyFilmPresetId) }
     // 开关液态效果用的 backdrop（开关在 content 内，无页面 backdrop，用纯色画布兜底）
     val toggleBackdrop = rememberCanvasBackdrop { drawRect(colors.bgSurface) }
     GlassPage(
@@ -2709,7 +2708,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // ── 自动传 LazyFilm（跨应用：拍照入队，不跳转，LazyFilm 启动时来取）──
+                // ── 自动传 LazyFilm（跨应用：拍照入队，不跳转，LazyFilm 启动时来取并套其设置里的预设）──
                 SectionTitle("LazyFilm 联动")
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
@@ -2719,31 +2718,13 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text("拍照自动传 LazyFilm", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("拍照只入队不跳走，打开 LazyFilm 时自动套 LUT", color = colors.textTertiary, fontSize = 11.sp)
+                            Text("拍照只入队不跳走；套用哪个 LUT 在 LazyFilm 设置里决定", color = colors.textTertiary, fontSize = 11.sp)
                         }
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { lazySync },
                             onSelect = { on -> lazySync = on; UiPrefs.lazyFilmSyncEnabled = on },
                             backdrop = toggleBackdrop,
                         )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    // 默认预设 id：LazyFilm「预设」入口里保存的 id（up_ 开头）；留空=不套 LUT
-                    val lazyAlpha = if (lazySync) 1f else 0.4f
-                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = lazyAlpha }) {
-                        Text("默认预设 ID", color = colors.textSecondary, fontSize = 12.sp)
-                        Spacer(Modifier.height(4.dp))
-                        androidx.compose.material3.OutlinedTextField(
-                            value = lazyPreset,
-                            onValueChange = { lazyPreset = it; UiPrefs.lazyFilmPresetId = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("留空则原图导入，不套 LUT", color = colors.textDisabled, fontSize = 12.sp) },
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = colors.textPrimary),
-                            enabled = lazySync,
-                        )
-                        Text("在 LazyFilm 胶片页「预设」保存后，复制其 ID 填这里", color = colors.textDisabled, fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp))
                     }
                 }
 
