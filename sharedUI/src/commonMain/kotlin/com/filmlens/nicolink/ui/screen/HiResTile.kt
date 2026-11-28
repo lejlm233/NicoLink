@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,6 +93,16 @@ fun HiResTile(
         if (right <= left || bottom <= top) return@LaunchedEffect
 
         val decoded = withContext(Dispatchers.IO) {
+            // EXIF 旋转保护：尼康竖屏照片靠 EXIF orientation 标记旋转（像素本身是横的）。
+            // 底层 AsyncImage 会应用 EXIF，但 BitmapRegionDecoder 读的是原始未旋转像素，
+            // 叠加层会与底层错位 90°。有旋转的照片直接跳过局部解码，交给底层显示。
+            val orientation = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                ) }
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+            if (orientation != ExifInterface.ORIENTATION_NORMAL) return@withContext null
+
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     val decoder = BitmapRegionDecoder.newInstance(input, false)
