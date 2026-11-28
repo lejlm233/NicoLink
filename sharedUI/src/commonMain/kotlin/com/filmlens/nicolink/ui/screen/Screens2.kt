@@ -669,10 +669,10 @@ fun PreviewScreen(nav: AppNav) {
                                 }
                             }
                         }
-                        // 查看参数面板：锚定到左胶囊第 2 钮（参数）上方，而非屏幕居中
+                        // 查看参数面板：锚定到右上角参数按钮下方（参数按钮已从底部移到右上角）
                         AnimatedVisibility(
                             visible = showInfo && currentPhoto != null,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 64.dp, bottom = 104.dp)
+                            modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 68.dp)
                         ) {
                             LiquidPanel(
                                 backdrop = backdrop,

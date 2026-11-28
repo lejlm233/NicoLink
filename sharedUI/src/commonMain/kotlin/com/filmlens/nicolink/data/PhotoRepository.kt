@@ -254,6 +254,9 @@ object PhotoRepository {
         }
     }
 
+    /** 原图尺寸缓存：decodeFile(inJustDecodeBounds) 对 RAW 仍要读头，数量多时累积慢；按 mtime 失效 */
+    private val dimsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<Int, Int>>>()
+
     fun loadPhotos(context: Context): List<PhotoItem> {
         val dir = appPictureDir(context)
         if (!dir.exists()) return emptyList()
@@ -261,16 +264,22 @@ object PhotoRepository {
             .filter { it.isFile && (IMAGE_EXTS + VIDEO_EXTS).any { ext -> it.name.endsWith(ext, true) } }
             .map { f ->
                 val thumb = editThumbFile(context, f.name)
-                // 只读边界拿原图尺寸（不解码像素，几乎不占内存），供详情页渐进式局部解码使用
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                runCatching { BitmapFactory.decodeFile(f.absolutePath, bounds) }
+                // 尺寸缓存：命中直接用，避免每次扫盘都 decodeFile（RAW 尤其慢）
+                val cached = dimsCache[f.absolutePath]
+                val dims = if (cached != null && cached.first == f.lastModified()) cached.second else {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    runCatching { BitmapFactory.decodeFile(f.absolutePath, bounds) }
+                    val d = bounds.outWidth to bounds.outHeight
+                    dimsCache[f.absolutePath] = f.lastModified() to d
+                    d
+                }
                 PhotoItem(
                     uri = Uri.fromFile(f),
                     displayName = f.name,
                     dateAdded = f.lastModified() / 1000L,
                     mimeType = mimeFor(f.name),
-                    width = bounds.outWidth,
-                    height = bounds.outHeight,
+                    width = dims.first,
+                    height = dims.second,
                     editedThumb = if (thumb.exists()) Uri.fromFile(thumb) else null,
                 )
             }
