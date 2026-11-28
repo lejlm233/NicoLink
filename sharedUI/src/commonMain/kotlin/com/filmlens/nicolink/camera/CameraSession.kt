@@ -61,6 +61,13 @@ object CameraSession {
     /** 自动显影钩子：(落盘绝对路径, 文件名) → Unit，由 App 层注册；commonMain 不直接依赖引擎 */
     var autoDevelopHook: ((String, String) -> Unit)? = null
 
+    /**
+     * 照片已落盘、待同步 LazyFilm 通知：(落盘绝对路径, 文件名) → Unit。
+     * 由 App 层注册，仅入队（不跳转、不打断连拍）；LazyFilm 自己来取。
+     * 与 autoDevelopHook 并行触发，不阻塞下载队列。
+     */
+    var onPhotoSavedForLazyFilm: ((String, String) -> Unit)? = null
+
     /** 编辑缩略图保存完成通知（自动显影保存后调用，App 层据此 bumpPhotos 刷新三页） */
     var onEditThumbSaved: (() -> Unit)? = null
 
@@ -1067,6 +1074,8 @@ object CameraSession {
         }
         if (savedPath != null && !obj.isVideo) {
             autoDevelopHook?.invoke(savedPath, obj.filename)
+            // 自动传 LazyFilm：只入队，不跳转（连拍零打断）；开关在 App 层注册处判断
+            onPhotoSavedForLazyFilm?.invoke(savedPath, obj.filename)
             // 快门次数：每次连接会话只在「第一张成功下载的照片」解析一次（连接成功时已重置标志）。
             // 尼康机身不通过 PTP 提供快门次数，只能从照片 EXIF MakerNote 解析（只读前 1MB、IO 线程）。
             // 防串相机：拍摄瞬间快照 serial/host，异步严格按 serial 匹配，不引用可变的 state。

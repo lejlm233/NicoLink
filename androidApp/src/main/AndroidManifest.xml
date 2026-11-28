@@ -18,6 +18,12 @@
 
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
+    <!-- 跨应用跳 LazyFilm（canary/正式配对）；显式 setPackage 在 Android 11+ 可见 -->
+    <queries>
+        <package android:name="com.filmlens.lazyfilm" />
+        <package android:name="com.filmlens.lazyfilm.canary" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -54,6 +60,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- 待同步到 LazyFilm 的队列：LazyFilm 启动/回前台时主动拉取。
+             authority 随 applicationId 变，配对规则见 lazyfilm/docs/nicolink-interop-plan.md -->
+        <provider
+            android:name=".LazyFilmSyncProvider"
+            android:authorities="${applicationId}.lazyfilmsync"
+            android:exported="true"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

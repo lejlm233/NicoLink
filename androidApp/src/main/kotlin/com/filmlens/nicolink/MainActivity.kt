@@ -93,6 +93,23 @@ class MainActivity : ComponentActivity() {
         CameraSession.autoDevelopHook = { path, name ->
             AutoDeveloper.onPhotoSaved(applicationContext, filmBridge, path, name)
         }
+        // 自动传 LazyFilm：仅入队，不跳转（连拍/主页快拍零打断）。默认关闭，用户同意才传。
+        CameraSession.onPhotoSavedForLazyFilm = { path, name ->
+            if (UiPrefs.lazyFilmSyncEnabled) {
+                val edit = com.filmlens.nicolink.film.DevelopEdits.load(applicationContext, name)
+                com.filmlens.nicolink.data.LazyFilmSyncQueue.enqueue(
+                    context = applicationContext,
+                    filename = name,
+                    filePath = path,
+                    presetId = UiPrefs.lazyFilmPresetId,
+                    filmId = edit?.filmId ?: "",
+                    paperId = edit?.paperId ?: "",
+                    wireJson = edit?.wire?.let {
+                        com.filmlens.nicolink.film.WireJson.toJson(it).toString()
+                    } ?: "{}",
+                )
+            }
+        }
         val themeMode = ThemePreferences.getMode(this)
         setContent {
             App(

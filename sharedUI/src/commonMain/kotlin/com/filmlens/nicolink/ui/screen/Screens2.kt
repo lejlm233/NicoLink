@@ -311,6 +311,51 @@ fun PreviewScreen(nav: AppNav) {
         }
     }
 
+    // 用 LazyFilm 打开：显式跳配对版本（canary↔canary / 正式↔正式），带照片 Uri + 默认预设 id。
+    // 这是单张手动编辑入口；自动传走 LazyFilmSyncQueue（不跳转）。
+    val doOpenInLazyFilm: () -> Unit = {
+        val photo = currentPhoto
+        if (photo == null) {
+            toast = "未选照片"
+        } else {
+            scope.launch {
+                busy = true
+                val file = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val thumb = PhotoRepository.editThumbFile(context, photo.displayName)
+                        if (thumb.exists()) thumb
+                        else File(PhotoRepository.appPictureDir(context), photo.displayName)
+                    }.getOrNull()
+                }
+                if (file != null && file.exists()) {
+                    try {
+                        // 配对推导：com.filmlens.nicolink[.canary] → com.filmlens.lazyfilm[.canary]
+                        val lazyPkg = context.packageName.replace(
+                            "com.filmlens.nicolink", "com.filmlens.lazyfilm"
+                        )
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        val edit = DevelopEdits.load(context, photo.displayName)
+                        val intent = Intent("com.filmlens.lazyfilm.action.OPEN_FROM_NICOLINK").apply {
+                            setPackage(lazyPkg)
+                            setDataAndType(uri, if (photo.isVideo) photo.mimeType else "image/jpeg")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            putExtra("display_name", photo.displayName)
+                            putExtra("preset_id", UiPrefs.lazyFilmPresetId)
+                            putExtra("film_id", edit?.filmId ?: "")
+                            putExtra("wire_json", edit?.wire?.let {
+                                com.filmlens.nicolink.film.WireJson.toJson(it).toString()
+                            } ?: "{}")
+                        }
+                        context.startActivity(intent)
+                    } catch (t: Throwable) {
+                        toast = "未安装 LazyFilm 或打开失败：${t.message}"
+                    }
+                } else toast = "无法准备图片"
+                busy = false
+            }
+        }
+    }
+
     // 视频：App 内 Media3 播放（Apache-2.0，不碰 GPL 显影引擎）
     val openVideo: () -> Unit = {
         val photo = currentPhoto
@@ -593,6 +638,8 @@ fun PreviewScreen(nav: AppNav) {
                                             onClick = { showInfo = !showInfo; showDeleteConfirm = false })
                                         Spacer(Modifier.width(4.dp))
                                         GlassIconButton(AppIcons.Send, "分享", backdrop, onClick = doShare)
+                                        Spacer(Modifier.width(4.dp))
+                                        GlassIconButton(AppIcons.OpenInNew, "LazyFilm", backdrop, onClick = doOpenInLazyFilm)
                                         Spacer(Modifier.width(4.dp))
                                         GlassIconButton(AppIcons.Download, "导出", backdrop,
                                             onClick = {

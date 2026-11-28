@@ -17,6 +17,8 @@ object UiPrefs {
     private const val KEY_KEEP_ALIVE = "keep_alive_enabled"
     private const val KEY_LIQUID_GLASS = "liquid_glass_enabled"
     private const val KEY_CAMERA_CLOUD_SYNC = "camera_cloud_sync_enabled"
+    private const val KEY_LAZYFILM_SYNC = "lazyfilm_sync_enabled"
+    private const val KEY_LAZYFILM_PRESET = "lazyfilm_preset_id"
     private var context: Context? = null
 
     fun init(context: Context) {
@@ -131,5 +133,26 @@ object UiPrefs {
         set(value) {
             context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 ?.edit()?.putBoolean(KEY_KEEP_ALIVE, value)?.apply()
+        }
+
+    /**
+     * 拍照自动传 LazyFilm：默认关闭（用户明确同意才传）。
+     * 开启后照片落盘只入队（不跳转、不打断连拍），由 LazyFilm 启动时主动拉取。
+     */
+    var lazyFilmSyncEnabled: Boolean
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_LAZYFILM_SYNC, false) ?: false
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean(KEY_LAZYFILM_SYNC, value)?.apply()
+        }
+
+    /** LazyFilm 默认预设 id（拍照入队时写入 preset_id；空串表示不套 LUT） */
+    var lazyFilmPresetId: String
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getString(KEY_LAZYFILM_PRESET, "") ?: ""
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putString(KEY_LAZYFILM_PRESET, value)?.apply()
         }
 }
