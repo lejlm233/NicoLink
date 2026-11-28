@@ -360,9 +360,16 @@ fun PreviewScreen(nav: AppNav) {
                             putExtra("display_name", outName)
                             putExtra("preset_id", "") // 预设由懒胶片侧设置决定
                         }
+                        // 预检目标应用是否安装（canary 对 canary / 正式对正式）
+                        if (intent.resolveActivity(context.packageManager) == null) {
+                            toast = if (context.packageName.endsWith(".canary"))
+                                "未安装懒胶片测试版，请先安装 com.filmlens.lazyfilm.canary"
+                            else "未安装懒胶片，请先安装 com.filmlens.lazyfilm"
+                            return@launch
+                        }
                         context.startActivity(intent)
                     } catch (t: Throwable) {
-                        toast = "未安装懒胶片或打开失败：${t.message}"
+                        toast = "打开懒胶片失败：${t.message}"
                     }
                 } else toast = "无法准备图片"
                 busy = false
