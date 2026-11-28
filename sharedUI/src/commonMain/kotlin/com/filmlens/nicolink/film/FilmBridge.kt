@@ -32,6 +32,8 @@ interface FilmBridge {
     fun papers(): List<StockOption>
     /** 渲染预览，返回 PNG 字节；失败返回 null */
     fun render(photoUri: String, filmId: String, paperId: String, params: FilmParams): ByteArray?
+    /** 原图+参数全分辨率渲染成 JPG bytes（跨应用跳转用，不写相册）；失败返回 null */
+    fun renderFullResJpegBytes(photoUri: String, filmId: String, paperId: String, params: FilmParams): ByteArray? = null
     /** 全分辨率导出到文件，返回显示路径；失败抛异常。format=jpg/tiff/dng，quality 仅 jpg 生效（1-100） */
     fun export(photoUri: String, filmId: String, paperId: String, params: FilmParams, format: String = "jpg", quality: Int = 95): String
 

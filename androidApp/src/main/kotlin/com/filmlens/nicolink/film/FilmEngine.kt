@@ -632,10 +632,10 @@ object FilmEngine {
             val raw = isRaw(context, photoUri)
             val json = paramsJson(filmId, paperId, params, raw, imprintText(context, photoUri), imprintDataText(context, photoUri))
             applyViewAdjust(params) // 光学调色层：导出也要带上渲染后调色
-            val (opened, tmp) = openSource(context, e, photoUri, json, raw)
+            val (opened, tmp) = openSource(context, e, photoUri, json, raw, fullRes = true)
             session = opened
             tempFile = tmp
-            DiagLog.mark("export: session opened, calling export($fmt, full)")
+            DiagLog.mark("export: session opened (fullRes), calling export($fmt, full)")
 
             // 对齐权威 exportImage：导出前 pin 测光 EV，保证导出亮度与预览一致。
             // 权威逻辑（MainActivity.java 15595-15649）：测光开时 pin，测光关时 clear。
@@ -697,6 +697,42 @@ object FilmEngine {
         } finally {
             try { session?.close() } finally { tempFile?.delete() }
             DiagLog.mark("export: finally closed")
+        }
+    }
+
+    /**
+     * 跨应用跳转用：原图+参数全分辨率渲染成 JPG bytes（不经相册，不写 DCIM）。
+     * 与 export 同源（openSource fullRes + exportJpeg full），只是输出到内存字节。
+     */
+    fun renderFullResJpegBytes(
+        context: Context,
+        photoUri: Uri,
+        filmId: String,
+        paperId: String,
+        params: FilmParams,
+    ): ByteArray = synchronized(lock) {
+        val e = ensureEngine(context)
+        val json = paramsJson(filmId, paperId, params, isRaw(context, photoUri),
+            imprintText(context, photoUri), imprintDataText(context, photoUri))
+        applyViewAdjust(params)
+        var session: SpektraLabEngine.Session? = null
+        var tempFile: java.io.File? = null
+        try {
+            val raw = isRaw(context, photoUri)
+            val (opened, tmp) = openSource(context, e, photoUri, json, raw, fullRes = true)
+            session = opened
+            tempFile = tmp
+            pinExportMeter(session, json)
+            val tmpFile = File(File(context.cacheDir, "export_tmp").apply { mkdirs() },
+                "share_${System.currentTimeMillis()}.jpg")
+            session.exportJpeg(tmpFile.absolutePath, 95, 512, "full")
+            runCatching { File("${tmpFile.absolutePath}.prog").delete() }
+            val bytes = tmpFile.readBytes()
+            tmpFile.delete()
+            DiagLog.mark("renderFullResJpegBytes: ${bytes.size}B")
+            bytes
+        } finally {
+            try { session?.close() } finally { tempFile?.delete() }
         }
     }
 
@@ -855,6 +891,7 @@ object FilmEngine {
         uri: Uri,
         json: String,
         raw: Boolean,
+        fullRes: Boolean = false,
     ): Pair<SpektraLabEngine.Session, java.io.File?> {
         if (raw) {
             // LibRaw 需要文件系统路径；content:// 先复制到 cache
@@ -880,7 +917,8 @@ object FilmEngine {
         val source = BitmapFactory.decodeStream(openInput(context, uri))
             ?: throw IllegalArgumentException("无法解码图片: $uri")
         DiagLog.mark("openSource: JPG decoded ${source.width}x${source.height}")
-        val maxDim = 800 // 预览输入上限（=引擎预览长边下限），控制解码耗时与内存
+        // 预览用 800 上限控制耗时；导出(fullRes)用原图全分辨率，否则 JPG 导出会被缩成 800px
+        val maxDim = if (fullRes) Int.MAX_VALUE else 800
         val scale = (maxDim.toFloat() / maxOf(source.width, source.height)).coerceAtMost(1f)
         val w = (source.width * scale).toInt().coerceAtLeast(1)
         val h = (source.height * scale).toInt().coerceAtLeast(1)

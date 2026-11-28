@@ -38,6 +38,19 @@ class AndroidFilmBridge(private val context: Context) : FilmBridge {
         null
     }
 
+    override fun renderFullResJpegBytes(
+        photoUri: String,
+        filmId: String,
+        paperId: String,
+        params: FilmParams,
+    ): ByteArray? = try {
+        FilmEngine.renderFullResJpegBytes(context, Uri.parse(photoUri), filmId, paperId, params)
+    } catch (t: Throwable) {
+        DiagLog.mark("bridge.renderFullResJpegBytes: FAILED $t")
+        android.util.Log.e("NicoLinkFilm", "renderFullResJpegBytes failed", t)
+        null
+    }
+
     override fun export(
         photoUri: String,
         filmId: String,

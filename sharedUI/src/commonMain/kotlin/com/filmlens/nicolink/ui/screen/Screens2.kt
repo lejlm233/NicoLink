@@ -327,22 +327,19 @@ fun PreviewScreen(nav: AppNav) {
                     if (!useEdited) return@withContext original
                     try {
                         val edit = DevelopEdits.load(context, photo.displayName)
-                        val bytes = bridge?.render(
+                        // 全分辨率渲染（原尺寸，不缩到预览 800px）
+                        val bytes = bridge?.renderFullResJpegBytes(
                             photo.uri.toString(),
                             edit?.filmId ?: "kodak_portra_400",
                             edit?.paperId ?: "kodak_portra_endura",
-                            FilmParams(wire = edit?.wire ?: defaultWire(), previewLongEdge = null),
+                            FilmParams(wire = edit?.wire ?: defaultWire()),
                         )
                         if (bytes != null) {
                             val out = File(context.cacheDir, "share")
                                 .apply { mkdirs() }
                                 .resolve("${photo.displayName.substringBeforeLast('.')}_edited.jpg")
-                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            if (bmp != null) {
-                                out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                                bmp.recycle()
-                                out
-                            } else original
+                            out.writeBytes(bytes) // 引擎已返回 JPG，无需再解码压缩
+                            out
                         } else original
                     } catch (_: Throwable) { original }
                 }
@@ -827,6 +824,29 @@ fun PreviewScreen(nav: AppNav) {
                                         Text("确认导出", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                // 导出中遮罩：全屏拦截，不可关闭（RAW 显影导出可能几分钟）
+                AnimatedVisibility(visible = busy, enter = fadeIn(), exit = fadeOut()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .clickable(enabled = true, onClick = {}), // 吞掉所有点击
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LiquidPanel(backdrop = backdrop, shape = RoundedCornerShape(24.dp)) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                            ) {
+                                CircularProgressIndicator(color = colors.brandPrimary, strokeWidth = 3.dp)
+                                Spacer(Modifier.height(16.dp))
+                                Text("正在导出…", color = colors.textPrimary, fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Text("显影处理中，RAW 文件可能需要几分钟，请勿关闭应用",
+                                    color = colors.textTertiary, fontSize = 12.sp)
                             }
                         }
                     }
