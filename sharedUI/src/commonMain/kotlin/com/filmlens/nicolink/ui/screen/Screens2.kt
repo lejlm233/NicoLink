@@ -321,10 +321,31 @@ fun PreviewScreen(nav: AppNav) {
         } else {
             scope.launch {
                 busy = true
-                val thumb = PhotoRepository.editThumbFile(context, photo.displayName)
                 val original = File(PhotoRepository.appPictureDir(context), photo.displayName)
-                // 当前参数：有显影缩略图就用它；没有则退回原图
-                val file = if (useEdited && thumb.exists()) thumb else original
+                // 当前参数：原图 + 当前显影参数经引擎全分辨率渲染成 JPG（不用低清缩略图）
+                val file = withContext(Dispatchers.IO) {
+                    if (!useEdited) return@withContext original
+                    try {
+                        val edit = DevelopEdits.load(context, photo.displayName)
+                        val bytes = bridge?.render(
+                            photo.uri.toString(),
+                            edit?.filmId ?: "kodak_portra_400",
+                            edit?.paperId ?: "kodak_portra_endura",
+                            FilmParams(wire = edit?.wire ?: defaultWire(), previewLongEdge = null),
+                        )
+                        if (bytes != null) {
+                            val out = File(context.cacheDir, "share")
+                                .apply { mkdirs() }
+                                .resolve("${photo.displayName.substringBeforeLast('.')}_edited.jpg")
+                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bmp != null) {
+                                out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                                bmp.recycle()
+                                out
+                            } else original
+                        } else original
+                    } catch (_: Throwable) { original }
+                }
                 if (file.exists()) {
                     try {
                         // 配对推导：com.filmlens.nicolink[.canary] → com.filmlens.lazyfilm[.canary]
@@ -333,7 +354,7 @@ fun PreviewScreen(nav: AppNav) {
                         )
                         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                         // 用真实文件名：懒胶片据此识别扩展名，RAW 才不会丢标志
-                        val outName = if (file == thumb) photo.displayName.substringBeforeLast('.') + ".jpg"
+                        val outName = if (useEdited) photo.displayName.substringBeforeLast('.') + ".jpg"
                                       else photo.displayName
                         val intent = Intent("com.filmlens.lazyfilm.action.OPEN_FROM_NICOLINK").apply {
                             setPackage(lazyPkg)
