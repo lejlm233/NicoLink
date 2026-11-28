@@ -31,6 +31,15 @@ object ExifAwareImage {
         ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2", ".pef",
     )
 
+    /** RAW 缩略图 LRU 缓存：滚动出屏再回来不必重新解 NEF 内嵌图（约 16MB 上限） */
+    private val thumbCache = object : java.util.LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 40
+    }
+    @Synchronized
+    fun cachedThumb(key: String): Bitmap? = thumbCache[key]
+    @Synchronized
+    fun putThumb(key: String, bmp: Bitmap) { thumbCache[key] = bmp }
+
     suspend fun decode(
         context: android.content.Context,
         uri: Uri,

@@ -256,11 +256,39 @@ object PhotoRepository {
 
     /** 原图尺寸缓存：decodeFile(inJustDecodeBounds) 对 RAW 仍要读头，数量多时累积慢；按 mtime 失效 */
     private val dimsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<Int, Int>>>()
+    private const val DIMS_PREFS = "nicolink_dims_cache"
+    private const val DIMS_KEY = "dims_json"
+
+    /** 从 SharedPreferences 恢复尺寸缓存（App 重启后不必重新读 RAW 头） */
+    private fun loadDimsCache(context: Context) {
+        if (dimsCache.isNotEmpty()) return
+        val raw = context.getSharedPreferences(DIMS_PREFS, Context.MODE_PRIVATE).getString(DIMS_KEY, null) ?: return
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                dimsCache[o.getString("p")] = o.getLong("m") to (o.getInt("w") to o.getInt("h"))
+            }
+        }
+    }
+
+    /** 尺寸缓存写盘（异步 apply，不阻塞主线程） */
+    private fun persistDimsCache(context: Context) {
+        val arr = org.json.JSONArray()
+        dimsCache.forEach { (p, v) ->
+            arr.put(org.json.JSONObject().apply {
+                put("p", p); put("m", v.first); put("w", v.second.first); put("h", v.second.second)
+            })
+        }
+        context.getSharedPreferences(DIMS_PREFS, Context.MODE_PRIVATE).edit().putString(DIMS_KEY, arr.toString()).apply()
+    }
 
     fun loadPhotos(context: Context): List<PhotoItem> {
         val dir = appPictureDir(context)
         if (!dir.exists()) return emptyList()
-        return (dir.listFiles() ?: emptyArray())
+        loadDimsCache(context)
+        var dimsChanged = false
+        val result = (dir.listFiles() ?: emptyArray())
             .filter { it.isFile && (IMAGE_EXTS + VIDEO_EXTS).any { ext -> it.name.endsWith(ext, true) } }
             .map { f ->
                 val thumb = editThumbFile(context, f.name)
@@ -271,6 +299,7 @@ object PhotoRepository {
                     runCatching { BitmapFactory.decodeFile(f.absolutePath, bounds) }
                     val d = bounds.outWidth to bounds.outHeight
                     dimsCache[f.absolutePath] = f.lastModified() to d
+                    dimsChanged = true
                     d
                 }
                 PhotoItem(
@@ -284,6 +313,8 @@ object PhotoRepository {
                 )
             }
             .sortedByDescending { it.dateAdded }
+        if (dimsChanged) persistDimsCache(context)
+        return result
     }
 
     /**

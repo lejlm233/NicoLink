@@ -239,8 +239,18 @@ fun PhotoTile(
             var rawThumb by remember(photo.displayName, thumbVersion) { mutableStateOf<android.graphics.Bitmap?>(null) }
             LaunchedEffect(photo.uri, thumbVersion, needRawExif) {
                 if (needRawExif) {
-                    rawThumb = withContext(Dispatchers.IO) {
-                        com.filmlens.nicolink.data.ExifAwareImage.decode(context, photo.uri, photo.displayName, 320)
+                    val cacheKey = "${photo.displayName}_${photo.uri}_320"
+                    val cached = com.filmlens.nicolink.data.ExifAwareImage.cachedThumb(cacheKey)
+                    if (cached != null) {
+                        rawThumb = cached
+                    } else {
+                        val decoded = withContext(Dispatchers.IO) {
+                            com.filmlens.nicolink.data.ExifAwareImage.decode(context, photo.uri, photo.displayName, 320)
+                        }
+                        if (decoded != null) {
+                            com.filmlens.nicolink.data.ExifAwareImage.putThumb(cacheKey, decoded)
+                        }
+                        rawThumb = decoded
                     }
                 }
             }
