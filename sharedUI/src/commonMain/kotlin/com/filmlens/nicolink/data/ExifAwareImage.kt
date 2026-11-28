@@ -37,9 +37,16 @@ object ExifAwareImage {
         displayName: String,
         maxDimension: Int,
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val file = File(PhotoRepository.appPictureDir(context), displayName)
+        // 优先解码传入的 uri（可能是显影后的 editThumb file:// Uri），而不是固定读原图。
+        // 详情页传 liveThumb 时这里必须解缩略图，否则显影效果丢失。
+        val file = when {
+            uri.scheme == "file" && uri.path != null -> File(uri.path!!)
+            else -> File(PhotoRepository.appPictureDir(context), displayName)
+        }
         if (!file.exists()) return@withContext null
-        val isRaw = RAW_EXTS.any { displayName.lowercase().endsWith(it) }
+        // 按实际要解码的文件扩展名判断：传进来可能是 cacheDir/edits/*.jpg（显影缩略图），
+        // 即便 displayName 是 .nef 也要按 JPG 处理，否则会误读 RAW orientation 再旋转一次。
+        val isRaw = RAW_EXTS.any { file.name.lowercase().endsWith(it) }
 
         val rawBitmap = if (isRaw) {
             // RAW：Coil 解内嵌 JPEG（allowHardware=false 才能拿像素）
