@@ -6,8 +6,8 @@ import android.os.Build
 
 // ============================================================
 // UpdateRepository —— 检查更新：查云端最新版本（biz/checkUpdate，免登录）
-// 主页静默检查按 last_check 做 7 天节流；设置页点版本号手动检查不受节流限制。
-// 备用通道：主域连续失败 2 次（约隔 7 天即第 14 天那次）后，改用 ApiClient.FALLBACK_BASE_URL
+// 主页静默检查按 last_check 做 3 天节流；设置页点版本号手动检查不受节流限制。
+// 备用通道：主域连续失败 2 次（约隔 3 天即第 6 天那次）后，改用 ApiClient.FALLBACK_BASE_URL
 // 再试一次，主域恢复即清零回正常——保证任一域名失效时用户仍能收到更新提示。
 // 存储用独立 SharedPreferences（nicolink_update），与 lazyfilm 完全隔离。
 // ============================================================
@@ -30,10 +30,10 @@ class UpdateRepository(private val context: Context) {
     /** 本地 versionName（设置页展示用） */
     fun currentVersionName(): String = packageInfo()?.versionName.orEmpty()
 
-    /** 距上次静默检查是否已满 7 天 */
+    /** 距上次静默检查是否已满 3 天 */
     fun dueForAutoCheck(): Boolean {
         val last = prefs.getLong("last_check", 0L)
-        return System.currentTimeMillis() - last >= 7L * 24 * 60 * 60 * 1000
+        return System.currentTimeMillis() - last >= 3L * 24 * 60 * 60 * 1000
     }
 
     fun markChecked() {
