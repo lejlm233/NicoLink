@@ -33,6 +33,7 @@ import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.filmlens.nicolink.camera.CameraSession
@@ -145,6 +146,12 @@ class AppNav {
         push(Route.PREVIEW)
     }
 
+    /** 懒胶片「前往编辑」：直接进显影页（不经过预览页） */
+    fun openDevelopFromExternal(photo: PhotoItem) {
+        selectedPhoto = photo
+        push(Route.DEVELOP)
+    }
+
     /** 左右滑动切换照片时更新索引与当前照片 */
     fun syncPreviewIndex(index: Int) {
         if (previewPhotos.isEmpty()) return
@@ -218,6 +225,27 @@ fun App(
             val nav = rememberAppNav()
             // ── 账号 + 热力图（NicoLink 独立空间，与 lazyfilm 完全隔离）──
             val context = LocalContext.current
+
+            // 懒胶片「前往 NicoLink 编辑」：导入照片到本机目录并直接进入显影页
+            val lazyOpen = com.filmlens.nicolink.data.LazyFilmOpenRequest.current
+            LaunchedEffect(lazyOpen) {
+                if (lazyOpen == null) return@LaunchedEffect
+                val importedCount: Int = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        com.filmlens.nicolink.data.PhotoRepository.importPhotos(context, listOf(lazyOpen.uri))
+                    }.getOrDefault(0)
+                }
+                com.filmlens.nicolink.data.LazyFilmOpenRequest.consume()
+                if (importedCount > 0) {
+                    val all = com.filmlens.nicolink.data.PhotoRepository.loadPhotos(context)
+                    val photo = all.firstOrNull { it.displayName == lazyOpen.displayName }
+                        ?: all.firstOrNull()
+                    if (photo != null) {
+                        nav.bumpPhotos()
+                        nav.openDevelopFromExternal(photo)
+                    }
+                }
+            }
             // 测试版（Canary）注入 mock 数据：账号/相机陈列架/热力图；正式版不执行
             com.filmlens.nicolink.data.MockData.injectIfCanary(context)
             val accountRepo = remember { AccountRepository(context) }

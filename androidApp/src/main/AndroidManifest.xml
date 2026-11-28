@@ -42,6 +42,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- 懒胶片「前往 NicoLink 编辑」：自定义 action，避免混入系统分享面板 -->
+            <intent-filter>
+                <action android:name="com.filmlens.nicolink.action.OPEN_FROM_LAZYFILM" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- 保活前台服务：常驻通知维持与相机的连接 -->

@@ -35,6 +35,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleLazyFilmIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         // 回前台：更新前后台状态 + 已连接则主动 probe 验证、已断开则重连。
@@ -70,7 +75,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 懒胶片「前往 NicoLink 编辑」跳转：传递照片 Uri + 文件名 */
+    private fun handleLazyFilmIntent(intent: android.content.Intent?) {
+        if (intent?.action != "com.filmlens.nicolink.action.OPEN_FROM_LAZYFILM") return
+        val uri = intent.data ?: return
+        val name = intent.getStringExtra("display_name") ?: "lazyfilm_${System.currentTimeMillis()}.jpg"
+        com.filmlens.nicolink.data.LazyFilmOpenRequest.submit(uri, name)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        handleLazyFilmIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

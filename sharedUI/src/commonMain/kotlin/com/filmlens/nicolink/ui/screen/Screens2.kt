@@ -556,10 +556,8 @@ fun PreviewScreen(nav: AppNav) {
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            "${pagerState.currentPage + 1} / ${photos.size}",
-                            color = colors.textPrimary, fontSize = 14.sp,
-                        )
+                        GlassIconButton(AppIcons.Info, "参数", backdrop,
+                            onClick = { showInfo = !showInfo; showDeleteConfirm = false })
                     }
                 }
                 // 底部操作行（整体上移，不贴屏幕底）：左胶囊 3 圆钮 + 导出 + 右大显影按钮
@@ -689,9 +687,6 @@ fun PreviewScreen(nav: AppNav) {
                                         GlassIconButton(AppIcons.Delete, "删除", backdrop,
                                             onClick = { showDeleteConfirm = true; showInfo = false },
                                             tint = colors.brandDanger, danger = true)
-                                        Spacer(Modifier.width(4.dp))
-                                        GlassIconButton(AppIcons.Info, "参数", backdrop,
-                                            onClick = { showInfo = !showInfo; showDeleteConfirm = false })
                                         Spacer(Modifier.width(4.dp))
                                         GlassIconButton(AppIcons.Send, "分享", backdrop, onClick = doShare)
                                         Spacer(Modifier.width(4.dp))
@@ -2775,7 +2770,7 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text("拍照自动传懒胶片", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("拍照只入队不跳走；套用哪个 LUT 在懒胶片设置里决定", color = colors.textTertiary, fontSize = 11.sp)
+                            Text("相机拍完照片后自动传输一份到懒胶片，需打开懒胶片接收", color = colors.textTertiary, fontSize = 11.sp)
                         }
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { lazySync },
