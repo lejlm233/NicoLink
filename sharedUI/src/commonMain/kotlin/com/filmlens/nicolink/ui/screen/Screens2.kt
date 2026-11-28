@@ -186,6 +186,7 @@ fun PreviewScreen(nav: AppNav) {
     var chromeVisible by remember { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }       // 查看参数面板
     var showDeleteConfirm by remember { mutableStateOf(false) } // 删除二次确认胶囊
+    var showLazyFilmConfirm by remember { mutableStateOf(false) } // 跳转懒胶片二次确认（当前参数/原图）
     var showExportPanel by remember { mutableStateOf(false) } // 导出配置面板
     var showPlayer by remember { mutableStateOf(false) }      // App 内视频播放器
     var videoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
@@ -311,44 +312,39 @@ fun PreviewScreen(nav: AppNav) {
         }
     }
 
-    // 用 LazyFilm 打开：显式跳配对版本（canary↔canary / 正式↔正式），带照片 Uri + 默认预设 id。
-    // 这是单张手动编辑入口；自动传走 LazyFilmSyncQueue（不跳转）。
-    val doOpenInLazyFilm: () -> Unit = {
+    // 用懒胶片打开：显式跳配对版本（canary↔canary / 正式↔正式）。
+    // useEdited=true 传显影后的 JPG（当前参数效果），false 传原始文件（含 RAW）。
+    val doOpenInLazyFilm: (useEdited: Boolean) -> Unit = { useEdited ->
         val photo = currentPhoto
         if (photo == null) {
             toast = "未选照片"
         } else {
             scope.launch {
                 busy = true
-                val file = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val thumb = PhotoRepository.editThumbFile(context, photo.displayName)
-                        if (thumb.exists()) thumb
-                        else File(PhotoRepository.appPictureDir(context), photo.displayName)
-                    }.getOrNull()
-                }
-                if (file != null && file.exists()) {
+                val thumb = PhotoRepository.editThumbFile(context, photo.displayName)
+                val original = File(PhotoRepository.appPictureDir(context), photo.displayName)
+                // 当前参数：有显影缩略图就用它；没有则退回原图
+                val file = if (useEdited && thumb.exists()) thumb else original
+                if (file.exists()) {
                     try {
                         // 配对推导：com.filmlens.nicolink[.canary] → com.filmlens.lazyfilm[.canary]
                         val lazyPkg = context.packageName.replace(
                             "com.filmlens.nicolink", "com.filmlens.lazyfilm"
                         )
                         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        val edit = DevelopEdits.load(context, photo.displayName)
+                        // 用真实文件名：懒胶片据此识别扩展名，RAW 才不会丢标志
+                        val outName = if (file == thumb) photo.displayName.substringBeforeLast('.') + ".jpg"
+                                      else photo.displayName
                         val intent = Intent("com.filmlens.lazyfilm.action.OPEN_FROM_NICOLINK").apply {
                             setPackage(lazyPkg)
                             setDataAndType(uri, if (photo.isVideo) photo.mimeType else "image/jpeg")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            putExtra("display_name", photo.displayName)
-                            putExtra("preset_id", "") // 预设由 LazyFilm 侧设置决定
-                            putExtra("film_id", edit?.filmId ?: "")
-                            putExtra("wire_json", edit?.wire?.let {
-                                com.filmlens.nicolink.film.WireJson.toJson(it).toString()
-                            } ?: "{}")
+                            putExtra("display_name", outName)
+                            putExtra("preset_id", "") // 预设由懒胶片侧设置决定
                         }
                         context.startActivity(intent)
                     } catch (t: Throwable) {
-                        toast = "未安装 LazyFilm 或打开失败：${t.message}"
+                        toast = "未安装懒胶片或打开失败：${t.message}"
                     }
                 } else toast = "无法准备图片"
                 busy = false
@@ -499,6 +495,7 @@ fun PreviewScreen(nav: AppNav) {
                                                         showDeleteConfirm = false
                                                         showInfo = false
                                                         showExportPanel = false
+                                                        showLazyFilmConfirm = false
                                                     }
                                                     chromeVisible = !chromeVisible
                                                 }
@@ -597,6 +594,65 @@ fun PreviewScreen(nav: AppNav) {
                                 }
                             }
                         }
+                        // 跳转懒胶片二次确认：当前参数（显影图） or 原图（含 RAW）
+                        AnimatedVisibility(
+                            visible = showLazyFilmConfirm,
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            LiquidPanel(
+                                backdrop = backdrop,
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                                ) {
+                                    Text("用懒胶片打开", color = colors.textPrimary, fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("选择以哪种画面前往编辑", color = colors.textTertiary, fontSize = 12.sp)
+                                    Spacer(Modifier.height(14.dp))
+                                    // 当前参数：带显影效果的 JPG
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.bgElevated)
+                                            .clickable {
+                                                showLazyFilmConfirm = false
+                                                doOpenInLazyFilm(true)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    ) {
+                                        Column {
+                                            Text("当前参数", color = colors.textPrimary, fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold)
+                                            Text("带当前显影效果前往懒胶片微调", color = colors.textTertiary, fontSize = 11.sp)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    // 原图：原始文件（含 RAW）
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.bgElevated)
+                                            .clickable {
+                                                showLazyFilmConfirm = false
+                                                doOpenInLazyFilm(false)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    ) {
+                                        Column {
+                                            Text("原图", color = colors.textPrimary, fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold)
+                                            Text("以原始文件（含 RAW）前往懒胶片重新调", color = colors.textTertiary, fontSize = 11.sp)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    GlassIconButton(AppIcons.Close, "取消", backdrop,
+                                        onClick = { showLazyFilmConfirm = false }, inPanel = true)
+                                }
+                            }
+                        }
                         // 查看参数面板：锚定到左胶囊第 2 钮（参数）上方，而非屏幕居中
                         AnimatedVisibility(
                             visible = showInfo && currentPhoto != null,
@@ -639,7 +695,8 @@ fun PreviewScreen(nav: AppNav) {
                                         Spacer(Modifier.width(4.dp))
                                         GlassIconButton(AppIcons.Send, "分享", backdrop, onClick = doShare)
                                         Spacer(Modifier.width(4.dp))
-                                        GlassIconButton(AppIcons.OpenInNew, "LazyFilm", backdrop, onClick = doOpenInLazyFilm)
+                                        GlassIconButton(AppIcons.OpenInNew, "懒胶片", backdrop,
+                                            onClick = { showLazyFilmConfirm = true })
                                         Spacer(Modifier.width(4.dp))
                                         GlassIconButton(AppIcons.Download, "导出", backdrop,
                                             onClick = {
@@ -2709,7 +2766,7 @@ fun SettingsScreen(
                 }
 
                 // ── 自动传 LazyFilm（跨应用：拍照入队，不跳转，LazyFilm 启动时来取并套其设置里的预设）──
-                SectionTitle("LazyFilm 联动")
+                SectionTitle("懒胶片联动")
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(12.dp)).background(colors.bgSurface)
@@ -2717,8 +2774,8 @@ fun SettingsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
-                            Text("拍照自动传 LazyFilm", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("拍照只入队不跳走；套用哪个 LUT 在 LazyFilm 设置里决定", color = colors.textTertiary, fontSize = 11.sp)
+                            Text("拍照自动传懒胶片", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("拍照只入队不跳走；套用哪个 LUT 在懒胶片设置里决定", color = colors.textTertiary, fontSize = 11.sp)
                         }
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { lazySync },
