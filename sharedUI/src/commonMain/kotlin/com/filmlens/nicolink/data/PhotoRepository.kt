@@ -52,6 +52,9 @@ data class PhotoItem(
             ".dng", ".nef", ".nrw", ".arw", ".srf", ".sr2",
             ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2", ".pef",
         )
+
+        /** 文件名是否为 RAW（供 EXIF 转正解码分支判断） */
+        fun isRawName(name: String): Boolean = RAW_EXTS.any { name.lowercase().endsWith(it) }
     }
 }
 
@@ -61,6 +64,9 @@ data class PhotoItem(
  * commonMain 直接调用 Android API（本项目只有 android target）。
  */
 object PhotoRepository {
+    /** 文件名是否为 RAW（供 EXIF 转正解码分支判断，转发 PhotoItem 的扩展名表） */
+    fun isRawName(name: String): Boolean = PhotoItem.isRawName(name)
+
     /** App 专属图片目录（本机 Tab 数据源 + M2 下载落盘共用，无需存储权限） */
     fun appPictureDir(context: Context): File =
         File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "NicoLink")

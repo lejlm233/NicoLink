@@ -415,46 +415,66 @@ fun PreviewScreen(nav: AppNav) {
                                             )
                                         }
                                     } else Modifier
-                                // 渐进式解码：底层按 1080p 快速解码全图，放大时叠加上层局部原图块（看哪解哪）
-                                var layoutSize by remember { mutableStateOf(Size.Zero) }
-                                // 共享元素挂在外层稳定容器上：避免 zoomable 的 graphicsLayer 缩放/位移
-                                // 干扰 sharedElement bounds，保证返回时英雄视图能正确缩回列表缩略图
-                                Box(modifier = Modifier.fillMaxSize()
-                                    .onSizeChanged { layoutSize = Size(it.width.toFloat(), it.height.toFloat()) }
-                                    .then(detailSharedModifier)) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(liveThumb ?: photos[page].uri)
-                                            // 默认按 1080p 快速解码全图：首屏快、省内存；放大细节交给 HiResTile 局部解码
-                                            .size(1080, 1080)
-                                            // 缩略图 Uri 恒定，按版本号做 cache key 避免 Coil 命中旧图
-                                            .memoryCacheKey("edit_${photos[page].displayName}_v${nav.photosVersion}")
-                                            .build(),
-                                        contentDescription = photos[page].displayName,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize().zoomable(
-                                            zoomState = zoomState,
-                                            // 单击切换浮层显隐；双击仍由默认逻辑缩放
-                                            onTap = {
-                                                // 隐藏浮层时先关掉子弹窗，避免下次显示又冒出来
-                                                if (chromeVisible) {
-                                                    showDeleteConfirm = false
-                                                    showInfo = false
-                                                    showExportPanel = false
-                                                }
-                                                chromeVisible = !chromeVisible
-                                            }
+                                // 大图预览（lazyfilm 方案）：按 zoom 档位重解码整张 + EXIF 在解码层一次性转正，
+                                // 缩放平移只做纯 graphicsLayer 变换，不再叠加局部解码块——竖屏照片放大不错位。
+                                // 档位按 512 步进取整，避免捏合时每帧重解码。
+                                val zoom = zoomState.scale
+                                val decodeMax = if (zoom <= 1f) 1080
+                                    else ((1080f * zoom / 512f).toInt() + 1) * 512
+                                val tier = decodeMax.coerceAtMost(4096)
+                                var previewBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                                LaunchedEffect(photos[page].uri, tier, liveThumb, nav.photosVersion) {
+                                    // 有显影缩略图时用它（已含调节，无需 EXIF 二次处理）；否则原图走 EXIF 转正
+                                    val bmp = if (liveThumb != null) {
+                                        com.filmlens.nicolink.data.ExifAwareImage.decode(
+                                            context, liveThumb, photos[page].displayName, tier
                                         )
-                                    )
-                                    // 放大时叠加原图局部块；编辑图（liveThumb）尺寸与原图不同，仅原图路径启用
-                                    HiResTile(
-                                        uri = photos[page].uri,
-                                        origWidth = photos[page].width,
-                                        origHeight = photos[page].height,
-                                        zoomState = zoomState,
-                                        layoutSize = layoutSize,
-                                        enabled = liveThumb == null && photos[page].width > 0 && photos[page].height > 0,
-                                    )
+                                    } else {
+                                        com.filmlens.nicolink.data.ExifAwareImage.decode(
+                                            context, photos[page].uri, photos[page].displayName, tier
+                                        )
+                                    }
+                                    if (bmp != null) previewBitmap = bmp
+                                }
+                                DisposableEffect(photos[page].uri) {
+                                    onDispose { previewBitmap = null } // 不手动 recycle：可能仍在绘制中，交给 GC
+                                }
+                                // 共享元素挂在外层稳定容器上：避免 zoomable 的 graphicsLayer 缩放/位移干扰 bounds
+                                Box(modifier = Modifier.fillMaxSize().then(detailSharedModifier)) {
+                                    val bmp = previewBitmap
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = photos[page].displayName,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().zoomable(
+                                                zoomState = zoomState,
+                                                onTap = {
+                                                    if (chromeVisible) {
+                                                        showDeleteConfirm = false
+                                                        showInfo = false
+                                                        showExportPanel = false
+                                                    }
+                                                    chromeVisible = !chromeVisible
+                                                }
+                                            )
+                                        )
+                                    } else {
+                                        // 解码中/失败兜底：Coil 直接加载（短暂无 EXIF 处理，仅为过渡）
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(liveThumb ?: photos[page].uri)
+                                                .size(1080, 1080)
+                                                .memoryCacheKey("edit_${photos[page].displayName}_v${nav.photosVersion}")
+                                                .build(),
+                                            contentDescription = photos[page].displayName,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().zoomable(
+                                                zoomState = zoomState,
+                                                onTap = { chromeVisible = !chromeVisible }
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1088,6 +1108,7 @@ fun DevelopScreen(nav: AppNav) {
         wireState.putAll(defaultWire())
         filmId = FILM_NONE     // 恢复原图 = 胶片回到「原图」，不被自动选成 Kodak Portra 400
         paperId = PAPER_NONE   // 恢复原图 = 无相纸
+        tab = 0                // 回胶片 tab：无相纸时其余编辑 tab 已禁用，让用户先选相纸解锁
         previewLongEdge = null
         rendered = null
         cropRatioIdx = 0      // 构图裁切比例重置（尺幅卡片选中态由 wire 派生，随 wire 复位）
@@ -1241,6 +1262,22 @@ fun DevelopScreen(nav: AppNav) {
                 }
                 val model: Any? = if (showOriginalImage) photoUri
                     else (rendered ?: liveThumb ?: photoUri)
+                // RAW 的 Uri（原图或编辑缩略图）：Coil 解 NEF 内嵌 JPEG 不应用 EXIF，竖屏会显示成横屏。
+                // 用 ExifAwareImage 解码并物理转正；引擎渲染结果(rendered ByteArray)已是处理好的图，保持原样。
+                val isRawModel = model is Uri && photoName != null &&
+                    com.filmlens.nicolink.data.PhotoRepository.isRawName(photoName!!)
+                var developBitmap by remember(photoName) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(model, nav.photosVersion, isRawModel) {
+                    if (isRawModel) {
+                        val bmp = withContext(Dispatchers.IO) {
+                            com.filmlens.nicolink.data.ExifAwareImage.decode(context, model as Uri, photoName!!, 2048)
+                        }
+                        developBitmap = bmp
+                        if (bmp != null) imgIntrinsic = bmp.width to bmp.height
+                    } else {
+                        developBitmap = null
+                    }
+                }
                 // 缩略图 Uri 恒定，Coil 默认按 Uri 命中内存缓存 → 改完参数返回仍是旧图。
                 // 用版本号做 cache key，bumpPhotos 后强制重新解码（ByteArray 渲染结果无需包装）。
                 val imageModel: Any? = when (model) {
@@ -1250,26 +1287,36 @@ fun DevelopScreen(nav: AppNav) {
                 }
                 if (imageModel != null) {
                     // 图片随面板开合平滑缩放 + 位移（面板展开时缩小上移让位，收起时放大回中）
-                    AsyncImage(
-                        model = imageModel,
-                        contentDescription = "显影预览",
-                        contentScale = ContentScale.Fit,
-                        onSuccess = { res ->
-                            val s = res.painter.intrinsicSize
-                            if (s.width > 0f && s.height > 0f) {
-                                imgIntrinsic = s.width.toInt() to s.height.toInt()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = imageScale
-                                scaleY = imageScale
-                            }
-                            .zoomable(
-                                zoomState,
-                                onTap = { chromeVisible = !chromeVisible }
-                            )
-                    )
+                    val imageModifier = Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = imageScale
+                            scaleY = imageScale
+                        }
+                        .zoomable(
+                            zoomState,
+                            onTap = { chromeVisible = !chromeVisible }
+                        )
+                    if (isRawModel && developBitmap != null) {
+                        Image(
+                            bitmap = developBitmap!!.asImageBitmap(),
+                            contentDescription = "显影预览",
+                            contentScale = ContentScale.Fit,
+                            modifier = imageModifier
+                        )
+                    } else {
+                        AsyncImage(
+                            model = imageModel,
+                            contentDescription = "显影预览",
+                            contentScale = ContentScale.Fit,
+                            onSuccess = { res ->
+                                val s = res.painter.intrinsicSize
+                                if (s.width > 0f && s.height > 0f) {
+                                    imgIntrinsic = s.width.toInt() to s.height.toInt()
+                                }
+                            },
+                            modifier = imageModifier
+                        )
+                    }
                     // 构图-裁切页：在预览图上叠加可拖拽裁切框 + 参考线（提案式，应用前不渲染）
                     if (tab == 3 && subTab == 0 && chromeVisible && !showOriginalImage) {
                         CropOverlay(
@@ -1318,7 +1365,7 @@ fun DevelopScreen(nav: AppNav) {
                                             }
                                             markEdited()
                                         },
-                                        papers, paperId, { paperId = it; markEdited() },
+                                        papers, paperId, { paperId = it; if (it == PAPER_NONE) tab = 0; markEdited() },
                                         wireState,
                                         showMeterPicker, { showMeterPicker = it },
                                         showPaperPicker, { showPaperPicker = it },
@@ -1362,9 +1409,17 @@ fun DevelopScreen(nav: AppNav) {
                         val pageBg = rememberCanvasBackdrop { drawRect(colors.bgPrimary) }
                         val currentTab by rememberUpdatedState(tab)
                         Box(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.Center) {
-                            // 「原图」（未选胶片）时，冲印(1)/光学(2) 与胶片强相关的 tab 禁用
+                            // 禁用规则（对齐引擎流水线依赖）：
+                            // - 「原图」（未选胶片）时冲印(1)/光学(2) 禁用
+                            // - 「无相纸」时所有编辑 tab 禁用（引擎必须走相纸，否则 scan_film=true 渲成反相底片）
+                            // 只留胶片 tab(0) 供用户选相纸解锁；构图(3)/边框(4) 也依赖相纸，一并禁用。
                             val isOriginal = filmId == FILM_NONE
-                            val disabledTabs = if (isOriginal) setOf(1, 2) else emptySet()
+                            val noPaper = paperId == PAPER_NONE
+                            val disabledTabs = when {
+                                noPaper -> setOf(1, 2, 3, 4)
+                                isOriginal -> setOf(1, 2)
+                                else -> emptySet()
+                            }
                             LiquidBottomTabs(
                                 selectedTabIndex = { tab },
                                 onTabSelected = { i -> if (i != currentTab) { tab = i; subTab = 0 } },
