@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -111,6 +112,8 @@ import com.filmlens.nicolink.ui.UiPrefs
 import com.filmlens.nicolink.ui.shared.EmptyHint
 import com.filmlens.nicolink.ui.shared.FormatFilterChips
 import com.filmlens.nicolink.ui.shared.GroupSelectCheckBox
+import com.filmlens.nicolink.ui.shared.VerticalText
+import com.filmlens.nicolink.ui.shared.isLandscape
 import com.filmlens.nicolink.ui.shared.GlassIconButton
 import com.filmlens.nicolink.ui.shared.GlassPage
 import com.filmlens.nicolink.ui.shared.GlassPrimaryButton
@@ -257,6 +260,7 @@ fun CameraTabContent(
     onSelectToggleGroup: (List<Int>) -> Unit = {},
 ) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     val state = CameraSession.state
     val objects = CameraSession.objects
     // 分组格式筛选：按「camera + 日期 key」独立并持久化（默认 3=全部显示）
@@ -317,7 +321,7 @@ fun CameraTabContent(
             // 与图片网格一起滚动（相机信息条可滚出屏幕），对齐本机页的整体滚动效果。
             Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(if (landscape) 4 else 3),
                 modifier = Modifier.fillMaxSize(),
                 state = camGridState,
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 178.dp, bottom = 140.dp),
@@ -437,7 +441,8 @@ fun CameraTabContent(
                     },
                     span = { entry ->
                         when (entry) {
-                            is CameraGridEntry.Header -> GridItemSpan(3)
+                            // 横屏 4 列时标题要跨满整行，避免第一张照片挤到日期右边
+                            is CameraGridEntry.Header -> GridItemSpan(if (landscape) 4 else 3)
                             is CameraGridEntry.Photo -> GridItemSpan(1)
                         }
                     }
@@ -612,6 +617,7 @@ private fun CameraPhotoTile(
 @Composable
 fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     val objects = CameraSession.objects.ifEmpty { listOf(initialObj) }
     val initialIndex = objects.indexOfFirst { it.handle == initialObj.handle }.coerceAtLeast(0)
     var chromeVisible by remember { mutableStateOf(true) }
@@ -706,25 +712,37 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
                         fontSize = 11.sp
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    "${pagerState.currentPage + 1} / ${objects.size}",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 12.sp,
-                )
+                // 横屏时右侧操作栏会盖住右上角，隐藏图片序号
+                if (!landscape) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "${pagerState.currentPage + 1} / ${objects.size}",
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
 
         // 底部：二次确认弹窗 + 下载按钮（点图显隐）
         AnimatedVisibility(
             visible = chromeVisible,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            // 横屏：底部操作整体移到右缘；竖屏保持底部
+            modifier = Modifier.align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter),
             enter = fadeIn(animationSpec = tween(300)) + slideInVertically(animationSpec = tween(300)) { it / 2 },
             exit = fadeOut(animationSpec = tween(300)) + slideOutVertically(animationSpec = tween(300)) { it / 2 },
         ) {
-            Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Box(modifier = if (landscape) Modifier.navigationBarsPadding().padding(end = 16.dp)
+            else Modifier.fillMaxWidth().navigationBarsPadding()) {
                 // 重新下载二次确认：锚在按钮上方（LiquidPanel + 确认/取消双圆钮）
-                AnimatedVisibility(visible = showRedownload, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp)) {
+                AnimatedVisibility(
+                    visible = showRedownload,
+                    modifier = if (landscape) {
+                        Modifier.align(Alignment.CenterEnd).padding(end = 96.dp)
+                    } else {
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp)
+                    },
+                ) {
                     LiquidPanel(backdrop = panelBackdrop, shape = RoundedCornerShape(24.dp)) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -752,7 +770,15 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
                     }
                 }
                 // 删除二次确认（删除相机内照片，不可恢复）：锚在左下删除按钮上方（对齐详情页删除确认）
-                AnimatedVisibility(visible = showDeleteConfirm, modifier = Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 88.dp)) {
+                AnimatedVisibility(
+                    visible = showDeleteConfirm,
+                    // 横屏：右侧竖排按钮遮挡左下角，确认框改锚在右栏左边
+                    modifier = if (landscape) {
+                        Modifier.align(Alignment.CenterEnd).padding(end = 96.dp)
+                    } else {
+                        Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 88.dp)
+                    },
+                ) {
                     LiquidPanel(backdrop = panelBackdrop, shape = RoundedCornerShape(24.dp)) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -795,66 +821,123 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
                 }
                 // 液态玻璃按钮：删除=圆形，下载=药丸型（与连接相机按钮同款）
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp)) {
-                    // 删除按钮（相机端删除）：圆形液态玻璃 + 危险色，二次确认
-                    // 用 photoBackdrop 折射下方真实图片；surfaceColor 低透明度叠色（不用 tint，
-                    // 因为 LiquidButton 内部 tint 会强制画 75% 不透明矩形导致按钮实心不透背景）
-                    LiquidButton(
-                        onClick = { showDeleteConfirm = true },
-                        backdrop = photoBackdrop,
-                        surfaceColor = colors.brandDanger.copy(alpha = 0.22f),
-                        modifier = Modifier.size(48.dp),
-                        height = 48.dp,
-                        horizontalPadding = 0.dp,
-                    ) {
-                        Icon(AppIcons.Delete, "删除相机照片", tint = colors.brandDanger, modifier = Modifier.size(22.dp))
+                val downloadLabel = when {
+                    downloading -> "下载中 ${(fillProgress.value * 100).toInt()}%"
+                    isDownloaded -> "已下载"
+                    else -> "下载到本机"
+                }
+                val onDownloadClick = {
+                    if (!downloading) {
+                        if (isDownloaded) showRedownload = true else CameraSession.download(current)
                     }
-                    // 下载按钮：药丸液态玻璃（与连接相机按钮同款，折射照片）；下载中显示进度填充
-                    LiquidButton(
-                        onClick = {
-                            if (!downloading) {
-                                when {
-                                    isDownloaded -> showRedownload = true
-                                    else -> CameraSession.download(current)
-                                }
-                            }
-                        },
-                        backdrop = photoBackdrop,
-                        surfaceColor = if (downloading || isDownloaded) {
-                            colors.bgSurface.copy(alpha = 0.28f)
-                        } else {
-                            colors.brandPrimary.copy(alpha = 0.28f)
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        height = 48.dp,
+                }
+                if (landscape) {
+                    // 横屏：删除与下载按钮移到右缘竖排；下载文字逐字竖排
+                    Column(
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (downloading) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(fillProgress.value.coerceIn(0f, 1f))
-                                    .fillMaxHeight().clip(RoundedCornerShape(50))
-                                    .background(colors.brandPrimary.copy(alpha = 0.5f))
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        LiquidButton(
+                            onClick = { showDeleteConfirm = true },
+                            backdrop = photoBackdrop,
+                            surfaceColor = colors.brandDanger.copy(alpha = 0.22f),
+                            modifier = Modifier.size(52.dp),
+                            height = 52.dp,
+                            horizontalPadding = 0.dp,
                         ) {
-                            Icon(
-                                if (isDownloaded) AppIcons.Check else AppIcons.Download,
-                                contentDescription = null,
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                when {
-                                    downloading -> "下载中 ${(fillProgress.value * 100).toInt()}%"
-                                    isDownloaded -> "已下载"
-                                    else -> "下载到本机"
-                                },
-                                color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold
-                            )
+                            Icon(AppIcons.Delete, "删除相机照片", tint = colors.brandDanger, modifier = Modifier.size(22.dp))
+                        }
+                        LiquidButton(
+                            onClick = onDownloadClick,
+                            backdrop = photoBackdrop,
+                            surfaceColor = if (downloading || isDownloaded) {
+                                colors.bgSurface.copy(alpha = 0.28f)
+                            } else {
+                                colors.brandPrimary.copy(alpha = 0.28f)
+                            },
+                            modifier = Modifier.width(60.dp).height(190.dp),
+                            height = 190.dp,
+                            horizontalPadding = 0.dp,
+                        ) {
+                            if (downloading) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(fillProgress.value.coerceIn(0f, 1f))
+                                        .fillMaxHeight().clip(RoundedCornerShape(50))
+                                        .background(colors.brandPrimary.copy(alpha = 0.5f))
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    if (isDownloaded) AppIcons.Check else AppIcons.Download,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                VerticalText(
+                                    text = downloadLabel.filter { !it.isWhitespace() },
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp)) {
+                        // 删除按钮（相机端删除）：圆形液态玻璃 + 危险色，二次确认
+                        // 用 photoBackdrop 折射下方真实图片；surfaceColor 低透明度叠色（不用 tint，
+                        // 因为 LiquidButton 内部 tint 会强制画 75% 不透明矩形导致按钮实心不透背景）
+                        LiquidButton(
+                            onClick = { showDeleteConfirm = true },
+                            backdrop = photoBackdrop,
+                            surfaceColor = colors.brandDanger.copy(alpha = 0.22f),
+                            modifier = Modifier.size(48.dp),
+                            height = 48.dp,
+                            horizontalPadding = 0.dp,
+                        ) {
+                            Icon(AppIcons.Delete, "删除相机照片", tint = colors.brandDanger, modifier = Modifier.size(22.dp))
+                        }
+                        // 下载按钮：药丸液态玻璃（与连接相机按钮同款，折射照片）；下载中显示进度填充
+                        LiquidButton(
+                            onClick = onDownloadClick,
+                            backdrop = photoBackdrop,
+                            surfaceColor = if (downloading || isDownloaded) {
+                                colors.bgSurface.copy(alpha = 0.28f)
+                            } else {
+                                colors.brandPrimary.copy(alpha = 0.28f)
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            height = 48.dp,
+                        ) {
+                            if (downloading) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(fillProgress.value.coerceIn(0f, 1f))
+                                        .fillMaxHeight().clip(RoundedCornerShape(50))
+                                        .background(colors.brandPrimary.copy(alpha = 0.5f))
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    if (isDownloaded) AppIcons.Check else AppIcons.Download,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    downloadLabel,
+                                    color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -1542,8 +1625,13 @@ private fun ParamPill(label: String, value: String?, modifier: Modifier = Modifi
 @Composable
 fun MonitorScreen(nav: AppNav) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     val state = CameraSession.state
     val frame = CameraSession.liveFrame
+    // 取景帧真实比例：横屏需同时受宽/高约束，不能只按宽度铺满，否则画面被裁切
+    val frameAspect = if (frame != null && frame.height > 0) {
+        frame.width.toFloat() / frame.height.toFloat()
+    } else 640f / 424f
     val histogram = CameraSession.liveHistogram
     val exposure = CameraSession.exposureInfo
     val transfer = CameraSession.transfer
@@ -1593,27 +1681,8 @@ fun MonitorScreen(nav: AppNav) {
         if (!state.restricted) CameraSession.startLiveView()
         onDispose { CameraSession.stopLiveView() }
     }
-
-    GlassPage(
-        topBar = { backdrop ->
-            // C 方向：轻量顶栏，只留返回 + 小字铭牌（不再用大块钛银铭牌）
-            Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = { nav.pop() })
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text(
-                        "NICO LINK · MONITOR", fontSize = 10.sp,
-                        color = colors.brandLight1, letterSpacing = 2.sp, fontWeight = FontWeight.Medium,
-                    )
-                }
-                Spacer(Modifier.size(44.dp))
-            }
-        },
-        content = {
-            // 竖排：取景窗（仅画面+网格）在下移的位置，其余信息全部放下方空余区
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+    // 横屏三栏复用：监看页三块内容抽成局部组件，竖屏/横屏共用
+    val transferPanel: @Composable () -> Unit = {
                 Spacer(Modifier.height(56.dp)) // 顶栏返回按钮占位
                 // 传输/显影状态窗：固定在取景器上方，常驻占位；有任务显示进度，空闲显示文字
                 val t = transfer
@@ -1674,14 +1743,13 @@ fun MonitorScreen(nav: AppNav) {
                             fontFamily = FontFamily.Serif, letterSpacing = 1.sp)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                // 取景窗：严格按实际帧比例（动态读取 ImageBitmap 宽高），Fit 不裁切 → 网格与画面像素对齐
-                val frameAspect = if (frame != null && frame.height > 0) {
-                    frame.width.toFloat() / frame.height.toFloat()
-                } else 640f / 424f
+    }
+    val viewfinderPanel: @Composable (Modifier) -> Unit = { outerModifier ->
+                // 取景窗：严格按实际帧比例，Fit 不裁切 → 网格与画面像素对齐。
+                // 尺寸由调用方给（竖屏按宽度铺满，横屏按可用宽高等比适配）
                 // 617 机身化：取景窗嵌在凹槽金属 bezel 里（渐变框 + 1dp 描边 + 7dp 内衬 + 拉丝）
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    modifier = outerModifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             Brush.verticalGradient(
@@ -1768,8 +1836,8 @@ fun MonitorScreen(nav: AppNav) {
                     }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                // C 方向：直方图 + 状态面板紧贴横屏取景帧（黄铜窗框）
+    }
+    val statusPanel: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -1801,9 +1869,17 @@ fun MonitorScreen(nav: AppNav) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+    }
+    /** compact=横屏：收窄参数面板并给右侧操作栏让位，避免被按钮遮挡 */
+    val paramPanel: @Composable (Boolean) -> Unit = { compact ->
                 // C 方向：参数单独一排（LCD 窗）
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    modifier = if (compact) {
+                        // 与画面居中对齐，同时缩窄给右侧按钮让位
+                        Modifier.fillMaxWidth(0.72f)
+                    } else {
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    },
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ParamPill("模式", exposure.program, Modifier.weight(1f))
@@ -1812,87 +1888,82 @@ fun MonitorScreen(nav: AppNav) {
                     ParamPill("ISO", exposure.iso, Modifier.weight(1f))
                     ParamPill("白平衡", exposure.whiteBalance, Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(58.dp)) // 给底部控制留位（空档让给上方进度窗）
-            }
-        },
-        overlay = { backdrop ->
-            Box(modifier = Modifier.fillMaxSize()) {
-                // 底部信息/控件合并为一个纵向列：参数条、提示、功能按钮、快门不再各自 bottom 锚定造成重叠
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .navigationBarsPadding().padding(bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // P2 拍摄增强提示（定时/间隔/录像/画面模式）—— LCD 小窗框住
-                    captureMessage?.let { msg ->
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF0F130D))
-                                .border(1.dp, Color(0xFF6B6860), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(msg, color = Color(0xFF9BFF8A), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        }
-                        Spacer(Modifier.height(8.dp))
+    }
+
+
+    // 横屏三栏复用：快门键与状态文字抽成局部组件，竖屏留在底部、横屏移到右栏
+    // 功能按钮（网格/水平仪/画面联动/定时/间隔/模式）：竖屏底部横排，横屏移到右栏竖排
+    // 功能按钮（网格/水平仪/画面联动/定时/间隔/模式）：竖屏底部横排，横屏右栏竖排
+    val functionButtons: @Composable (com.kyant.backdrop.Backdrop, Boolean) -> Unit = { backdrop, vertical ->
+        val buttons: @Composable () -> Unit = {
+            GlassIconButton(
+                if (gridMode == 1) AppIcons.Grid else if (gridMode == 2) AppIcons.GridGolden else AppIcons.Grid,
+                "网格", backdrop, onClick = { hapticTap(); gridMode = (gridMode + 1) % 3 },
+                tint = if (gridMode != 0) activeTint else Color.White,
+            )
+            GlassIconButton(
+                AppIcons.GridGolden, "水平仪", backdrop,
+                onClick = { hapticTap(); showLevel = !showLevel },
+                tint = if (showLevel) activeTint else Color.White,
+            )
+            GlassIconButton(
+                AppIcons.Link, "画面 ", backdrop,
+                onClick = { hapticTap(); CameraSession.toggleDisplayMode() },
+                tint = if (!displayRemote) activeTint else Color.White,
+            )
+            GlassIconButton(
+                AppIcons.Timer,
+                if (captureMode == "bulb") "B门 s" else "定时 s",
+                backdrop,
+                onClick = {
+                    hapticTap()
+                    showIntervalPicker = false
+                    showTimerPicker = !showTimerPicker
+                },
+                tint = if ((if (captureMode == "bulb") bulbSeconds > 0 else timerSeconds > 0) || showTimerPicker) activeTint else Color.White,
+            )
+            GlassIconButton(
+                AppIcons.CameraBurst, "间隔 s", backdrop,
+                onClick = {
+                    hapticTap()
+                    showTimerPicker = false
+                    showIntervalPicker = !showIntervalPicker
+                },
+                tint = if (intervalSeconds > 0 || showIntervalPicker) activeTint else Color.White,
+            )
+            GlassIconButton(
+                when (captureMode) {
+                    "video" -> AppIcons.Video
+                    "bulb" -> AppIcons.CameraIris
+                    else -> AppIcons.PhotoCamera
+                },
+                "模式切换", backdrop,
+                onClick = {
+                    hapticTap()
+                    val next = when (captureMode) {
+                        "photo" -> "video"
+                        "video" -> "bulb"
+                        else -> "photo"
                     }
-                    Spacer(Modifier.height(6.dp))
-                    // 功能行（用户指定顺序）：网格 / 水平仪 / 画面联动 / 定时拍摄 / 间隔拍摄 / 模式切换
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GlassIconButton(
-                            if (gridMode == 1) AppIcons.Grid else if (gridMode == 2) AppIcons.GridGolden else AppIcons.Grid,
-                            "网格", backdrop, onClick = { hapticTap(); gridMode = (gridMode + 1) % 3 },
-                            tint = if (gridMode != 0) activeTint else Color.White,
-                        )
-                        GlassIconButton(
-                            AppIcons.GridGolden, "水平仪", backdrop,
-                            onClick = { hapticTap(); showLevel = !showLevel },
-                            tint = if (showLevel) activeTint else Color.White,
-                        )
-                        GlassIconButton(
-                            AppIcons.Link, "画面 ${if (displayRemote) "遥控" else "联动"}", backdrop,
-                            onClick = { hapticTap(); CameraSession.toggleDisplayMode() },
-                            tint = if (!displayRemote) activeTint else Color.White,
-                        )
-                        GlassIconButton(
-                            AppIcons.Timer,
-                            if (captureMode == "bulb") "B门 ${bulbSeconds}s" else "定时 ${timerSeconds}s",
-                            backdrop,
-                            onClick = {
-                                hapticTap()
-                                showIntervalPicker = false
-                                showTimerPicker = !showTimerPicker
-                            },
-                            tint = if ((if (captureMode == "bulb") bulbSeconds > 0 else timerSeconds > 0) || showTimerPicker) activeTint else Color.White,
-                        )
-                        GlassIconButton(
-                            AppIcons.CameraBurst, "间隔 ${intervalSeconds}s", backdrop,
-                            onClick = {
-                                hapticTap()
-                                showTimerPicker = false
-                                showIntervalPicker = !showIntervalPicker
-                            },
-                            tint = if (intervalSeconds > 0 || showIntervalPicker) activeTint else Color.White,
-                        )
-                        GlassIconButton(
-                            when (captureMode) {
-                                "video" -> AppIcons.Video
-                                "bulb" -> AppIcons.CameraIris
-                                else -> AppIcons.PhotoCamera
-                            },
-                            "模式切换", backdrop,
-                            onClick = {
-                                hapticTap()
-                                val next = when (captureMode) {
-                                    "photo" -> "video"
-                                    "video" -> "bulb"
-                                    else -> "photo"
-                                }
-                                CameraSession.switchCaptureMode(next)
-                            },
-                            tint = if (captureMode != "photo") activeTint else Color.White,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
+                    CameraSession.switchCaptureMode(next)
+                },
+                tint = if (captureMode != "photo") activeTint else Color.White,
+            )
+        }
+        if (vertical) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) { buttons() }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) { buttons() }
+        }
+    }
+
+    val shutterControl: @Composable (com.kyant.backdrop.Backdrop) -> Unit = { backdrop ->
                     val shutterDanger = captureMode != "video" || !videoRecording
                     LiquidButton(
                         onClick = {
@@ -1952,6 +2023,122 @@ fun MonitorScreen(nav: AppNav) {
                             },
                             color = Color(0xFF9BFF8A), fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                         )
+                    }
+    }
+
+    GlassPage(
+        topBar = { backdrop ->
+            // C 方向：轻量顶栏，只留返回 + 小字铭牌（不再用大块钛银铭牌）
+            Row(
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = { nav.pop() })
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    // 横屏去掉铭牌文字，给画面让位
+                    if (!landscape) {
+                        Text(
+                            "NICO LINK · MONITOR", fontSize = 10.sp,
+                            color = colors.brandLight1, letterSpacing = 2.sp, fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                Spacer(Modifier.size(44.dp))
+            }
+        },
+        content = {
+            if (landscape) {
+                // 横屏三栏：左=传输/信息面板，中=取景画面+参数面板，右=操作按钮与快门（在 overlay 中）
+                Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                    // 左栏收紧，缩小与画面的间隔
+                    Column(modifier = Modifier.weight(0.44f).padding(start = 8.dp, end = 4.dp)) {
+                        transferPanel()
+                        Spacer(Modifier.height(8.dp))
+                        statusPanel()
+                    }
+                    // 中栏：画面与参数面板水平居中对齐；顶栏横屏已去掉铭牌文字，只需避开左上返回键，
+                    // 尽量压缩上下留白，让画面按可用高度铺满（之前的 44dp 上边距 + 缩放系数是留白来源）
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val h = minOf(maxHeight, maxWidth / frameAspect)
+                            val w = h * frameAspect
+                            viewfinderPanel(Modifier.size(w, h))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        paramPanel(true)
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Spacer(Modifier.weight(0.22f))
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                    transferPanel()
+                    Spacer(Modifier.height(8.dp))
+                    viewfinderPanel(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                    Spacer(Modifier.height(8.dp))
+                    statusPanel()
+                    Spacer(Modifier.height(8.dp))
+                    paramPanel(false)
+                    Spacer(Modifier.height(58.dp))
+                }
+            }
+        },
+        overlay = { backdrop ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                // 底部信息/控件合并为一个纵向列：参数条、提示、功能按钮、快门不再各自 bottom 锚定造成重叠
+                // 横屏：这一列靠左下，快门另起右栏；竖屏：整列居中贴底
+                Column(
+                    modifier = if (landscape) {
+                        Modifier.align(Alignment.BottomStart).width(230.dp)
+                            .navigationBarsPadding().padding(start = 12.dp, bottom = 12.dp)
+                    } else {
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .navigationBarsPadding().padding(bottom = 12.dp)
+                    },
+                    horizontalAlignment = if (landscape) Alignment.Start else Alignment.CenterHorizontally
+                ) {
+                    // P2 拍摄增强提示（定时/间隔/录像/画面模式）—— LCD 小窗框住
+                    captureMessage?.let { msg ->
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF0F130D))
+                                .border(1.dp, Color(0xFF6B6860), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(msg, color = Color(0xFF9BFF8A), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (!landscape) {
+                        // 竖屏：功能按钮仍在底部横排
+                        functionButtons(backdrop, false)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (!landscape) shutterControl(backdrop)
+                }
+                if (landscape) {
+                    // 横屏右栏拆成两个并排竖列：功能按钮一列（靠左），拍照快门单独一列（靠右缘），互不挤压
+                    Column(
+                        modifier = Modifier.align(Alignment.CenterEnd).navigationBarsPadding()
+                            .padding(end = 92.dp, top = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        functionButtons(backdrop, true)
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.CenterEnd).navigationBarsPadding()
+                            .padding(end = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        shutterControl(backdrop)
                     }
                 }
                 // 定时/间隔选项：悬浮面板（与删除二次确认同款 LiquidPanel），锚在功能行上方

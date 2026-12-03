@@ -84,6 +84,7 @@ import com.filmlens.nicolink.ui.shared.EmptyHint
 import com.filmlens.nicolink.ui.shared.FormatFilterChips
 import com.filmlens.nicolink.ui.shared.GroupSelectCheckBox
 import com.filmlens.nicolink.ui.shared.GlassIconButton
+import com.filmlens.nicolink.ui.shared.isLandscape
 import com.filmlens.nicolink.ui.shared.GlassPage
 import com.filmlens.nicolink.ui.shared.GlassTopBar
 import com.filmlens.nicolink.ui.shared.MonthTimelineOverlay
@@ -125,6 +126,7 @@ fun HomeScreen(
     onPhotosImported: (Int) -> Unit = {},
 ) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     var tab by remember { mutableStateOf(UiPrefs.lastTab) } // 0=本机 1=相机；记住上次所在 Tab
     var showCameraPopup by remember { mutableStateOf(false) } // 相机列表弹窗（替代独立相机页）
     val camConnected = CameraSession.state.connected
@@ -379,7 +381,7 @@ fun HomeScreen(
                     // 照片流从屏幕顶部开始绘制，用 contentPadding(top) 让位给玻璃顶栏/tab；
                     // 滚动时照片从 tab/顶栏下方穿透显示，玻璃折射到真实照片（对齐 lazyfilm）。
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Fixed(if (landscape) 4 else 3),
                         modifier = Modifier.fillMaxSize(),
                         state = gridState,
                         // top 200dp：给玻璃顶栏/tab 留更宽松留白，首排照片不被遮挡（用户反馈 168dp 太近）
@@ -409,7 +411,8 @@ fun HomeScreen(
                             },
                             span = { entry ->
                                 when (entry) {
-                                    is MonthGridEntry.Header -> GridItemSpan(3)
+                                    // 标题行必须跨满整行，否则横屏 4 列时第一张照片会挤到日期右边
+                                    is MonthGridEntry.Header -> GridItemSpan(if (landscape) 4 else 3)
                                     is MonthGridEntry.Photo -> GridItemSpan(1)
                                 }
                             }
@@ -497,7 +500,8 @@ fun HomeScreen(
                 // 顶部居中的 glass tab
                 Box(
                     modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 68.dp),
-                    contentAlignment = Alignment.Center
+                    // 横屏：Tab 仍在顶部但靠左；竖屏居中
+                    contentAlignment = if (landscape) Alignment.CenterStart else Alignment.Center
                 ) {
                     LiquidBottomTabs(
                         selectedTabIndex = { tab },
@@ -506,7 +510,10 @@ fun HomeScreen(
                         tabsCount = 2,
                         accentColor = colors.brandPrimary,
                         enabled = !isSelectionActive,
-                        modifier = Modifier.fillMaxWidth(0.5f).padding(horizontal = 20.dp)
+                        modifier = Modifier.fillMaxWidth(0.5f).padding(
+                            start = 20.dp,
+                            end = if (landscape) 0.dp else 20.dp,
+                        )
                     ) {
                         val tabs = listOf("本机", "相机")
                         tabs.forEachIndexed { index, text ->
@@ -846,12 +853,18 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
                             .clickable { showCameraPopup = false },
-                        contentAlignment = Alignment.BottomCenter,
+                        // 横屏：半屏宽、80% 高，居中显示
+                        contentAlignment = if (landscape) Alignment.Center else Alignment.BottomCenter,
                     ) {
                         LiquidPanel(
                             backdrop = rememberCanvasBackdrop { drawRect(colors.bgCard) },
-                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-                            modifier = Modifier.fillMaxWidth().height(520.dp).navigationBarsPadding().clickable { },
+                            shape = if (landscape) RoundedCornerShape(22.dp)
+                                    else RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                            modifier = if (landscape) {
+                                Modifier.fillMaxWidth(0.5f).fillMaxHeight(0.8f).clickable { }
+                            } else {
+                                Modifier.fillMaxWidth().height(520.dp).navigationBarsPadding().clickable { }
+                            },
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

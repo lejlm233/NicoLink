@@ -6,7 +6,9 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -141,6 +143,8 @@ import com.filmlens.nicolink.ui.shared.GlassPrimaryButton
 import com.filmlens.nicolink.ui.shared.GlassTopBar
 import com.filmlens.nicolink.ui.shared.PlaceholderCard
 import com.filmlens.nicolink.ui.shared.SectionTitle
+import com.filmlens.nicolink.ui.shared.VerticalText
+import com.filmlens.nicolink.ui.shared.isLandscape
 import com.filmlens.nicolink.ui.shared.liquid.LiquidBottomTab
 import com.filmlens.nicolink.ui.shared.liquid.LiquidBottomTabs
 import com.filmlens.nicolink.ui.shared.liquid.LiquidButton
@@ -173,6 +177,7 @@ import kotlin.math.roundToInt
 @Composable
 fun PreviewScreen(nav: AppNav) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     val context = LocalContext.current
     val bridge = LocalFilmBridge.current
     val scope = rememberCoroutineScope()
@@ -418,6 +423,65 @@ fun PreviewScreen(nav: AppNav) {
         }
     }
 
+    // 横屏复用：底部操作面板抽成局部组件，竖屏原样显示，横屏改右侧竖排
+    val actionPanel: @Composable (com.kyant.backdrop.Backdrop) -> Unit = { backdrop ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(bottom = 20.dp)
+                        ) {
+                            // 主操作行
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // 左侧胶囊：删除 / 参数 / 分享 / 导出（纯圆形图标，胶囊形状，高度对齐显影按钮）
+                                LiquidPanel(backdrop = backdrop, shape = RoundedCornerShape(50)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.height(58.dp).padding(horizontal = 8.dp, vertical = 7.dp)
+                                    ) {
+                                        GlassIconButton(AppIcons.Delete, "删除", backdrop,
+                                            onClick = { showDeleteConfirm = true; showInfo = false },
+                                            tint = colors.brandDanger, danger = true)
+                                        Spacer(Modifier.width(4.dp))
+                                        GlassIconButton(AppIcons.Send, "分享", backdrop, onClick = doShare)
+                                        Spacer(Modifier.width(4.dp))
+                                        GlassIconButton(AppIcons.OpenInNew, "懒胶片", backdrop,
+                                            onClick = { showLazyFilmConfirm = true })
+                                        Spacer(Modifier.width(4.dp))
+                                        GlassIconButton(AppIcons.Download, "导出", backdrop,
+                                            onClick = {
+                                                if (currentPhoto?.isVideo == true) {
+                                                    // 视频无法走显影引擎：直接原图复制到相册
+                                                    doExportOriginal()
+                                                } else if (!busy) {
+                                                    showExportPanel = true
+                                                    showInfo = false
+                                                    showDeleteConfirm = false
+                                                }
+                                            })
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                // 显影按钮（最大，品牌色）
+                                LiquidButton(
+                                    onClick = {
+                                        if (currentPhoto?.isVideo == true) toast = "视频不支持显影" else nav.push(Route.DEVELOP)
+                                    },
+                                    backdrop = backdrop,
+                                    tint = colors.brandPrimary,
+                                    surfaceColor = colors.bgSurface.copy(alpha = 0.25f),
+                                    height = 58.dp,
+                                    horizontalPadding = 20.dp,
+                                    modifier = Modifier.height(58.dp)
+                                ) {
+                                    Icon(AppIcons.AutoAwesome, contentDescription = null, tint = colors.textPrimary,
+                                        modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("显影", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                        maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+    }
+
     GlassPage(
         // 预览页不套 GlassTopBar：浮层按钮在 overlay 里自定义（透明玻璃）
         topBar = {},
@@ -591,11 +655,20 @@ fun PreviewScreen(nav: AppNav) {
                     enter = fadeIn(animationSpec = tween(300)) + slideInVertically(animationSpec = tween(300)) { it / 2 },
                     exit = fadeOut(animationSpec = tween(300)) + slideOutVertically(animationSpec = tween(300)) { it / 2 }
                 ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    // 横屏：底部操作整体移到右缘；竖屏保持贴底
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = if (landscape) Alignment.CenterEnd else Alignment.BottomCenter,
+                    ) {
                         // 删除二次确认胶囊：对准左下的删除按钮，而非屏幕居中
                         AnimatedVisibility(
                             visible = showDeleteConfirm,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 104.dp)
+                            // 横屏：操作栏在右侧，确认框锚在其左边，不再按竖屏的左下角定位
+                            modifier = if (landscape) {
+                                Modifier.align(Alignment.CenterEnd).padding(end = 96.dp)
+                            } else {
+                                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 104.dp)
+                            }
                         ) {
                             LiquidPanel(
                                 backdrop = backdrop,
@@ -697,58 +770,40 @@ fun PreviewScreen(nav: AppNav) {
                                 }
                             }
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(bottom = 20.dp)
-                        ) {
-                            // 主操作行
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // 左侧胶囊：删除 / 参数 / 分享 / 导出（纯圆形图标，胶囊形状，高度对齐显影按钮）
+                        if (!landscape) actionPanel(backdrop)
+                        if (landscape) {
+                            // 横屏：胶囊与显影按钮移到右缘竖排；右边缘与顶部参数按钮对齐，
+                            // 并整体下移避免挡住参数按钮/参数面板
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = 120.dp)
+                            ) {
                                 LiquidPanel(backdrop = backdrop, shape = RoundedCornerShape(50)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.height(58.dp).padding(horizontal = 8.dp, vertical = 7.dp)
-                                    ) {
-                                        GlassIconButton(AppIcons.Delete, "删除", backdrop,
-                                            onClick = { showDeleteConfirm = true; showInfo = false },
-                                            tint = colors.brandDanger, danger = true)
-                                        Spacer(Modifier.width(4.dp))
+                                    Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 8.dp)) {
+                                        GlassIconButton(AppIcons.Delete, "删除", backdrop, onClick = { showDeleteConfirm = true; showInfo = false }, tint = colors.brandDanger, danger = true)
+                                        Spacer(Modifier.height(4.dp))
                                         GlassIconButton(AppIcons.Send, "分享", backdrop, onClick = doShare)
-                                        Spacer(Modifier.width(4.dp))
-                                        GlassIconButton(AppIcons.OpenInNew, "懒胶片", backdrop,
-                                            onClick = { showLazyFilmConfirm = true })
-                                        Spacer(Modifier.width(4.dp))
-                                        GlassIconButton(AppIcons.Download, "导出", backdrop,
-                                            onClick = {
-                                                if (currentPhoto?.isVideo == true) {
-                                                    // 视频无法走显影引擎：直接原图复制到相册
-                                                    doExportOriginal()
-                                                } else if (!busy) {
-                                                    showExportPanel = true
-                                                    showInfo = false
-                                                    showDeleteConfirm = false
-                                                }
-                                            })
+                                        Spacer(Modifier.height(4.dp))
+                                        GlassIconButton(AppIcons.OpenInNew, "懒胶片", backdrop, onClick = { showLazyFilmConfirm = true })
+                                        Spacer(Modifier.height(4.dp))
+                                        GlassIconButton(AppIcons.Download, "导出", backdrop, onClick = {
+                                            if (currentPhoto?.isVideo == true) doExportOriginal()
+                                            else if (!busy) { showExportPanel = true; showInfo = false; showDeleteConfirm = false }
+                                        })
                                     }
                                 }
-                                Spacer(Modifier.width(14.dp))
-                                // 显影按钮（最大，品牌色）
                                 LiquidButton(
-                                    onClick = {
-                                        if (currentPhoto?.isVideo == true) toast = "视频不支持显影" else nav.push(Route.DEVELOP)
-                                    },
+                                    onClick = { if (currentPhoto?.isVideo == true) toast = "视频不支持显影" else nav.push(Route.DEVELOP) },
                                     backdrop = backdrop,
                                     tint = colors.brandPrimary,
                                     surfaceColor = colors.bgSurface.copy(alpha = 0.25f),
-                                    height = 58.dp,
-                                    horizontalPadding = 20.dp,
-                                    modifier = Modifier.height(58.dp)
+                                    height = 64.dp,
+                                    horizontalPadding = 0.dp,
+                                    modifier = Modifier.size(64.dp),
                                 ) {
-                                    Icon(AppIcons.AutoAwesome, contentDescription = null, tint = colors.textPrimary,
-                                        modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("显影", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                        maxLines = 1, softWrap = false)
+                                    // 横屏只保留图标，不显示「显影」文字
+                                    Icon(AppIcons.AutoAwesome, contentDescription = "显影", tint = colors.textPrimary, modifier = Modifier.size(24.dp))
                                 }
                             }
                         }
@@ -915,6 +970,16 @@ fun PreviewScreen(nav: AppNav) {
 @Composable
 fun DevelopScreen(nav: AppNav) {
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
+    // 显影页横屏效果不佳：进入即强制竖屏，离开时恢复之前的方向设置
+    val activity = LocalContext.current as? android.app.Activity
+    DisposableEffect(Unit) {
+        val previous = activity?.requestedOrientation
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDispose {
+            if (previous != null && activity != null) activity.requestedOrientation = previous
+        }
+    }
     val bridge = LocalFilmBridge.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -998,6 +1063,12 @@ fun DevelopScreen(nav: AppNav) {
     // 预览图 intrinsic 尺寸（onSuccess 拿到），用于把裁切框对齐到 Fit 显示矩形
     var imgIntrinsic by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var boxSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // 横屏：面板展开时图片偏左；点图隐藏面板后平滑回到中间
+    val imageShift by animateFloatAsState(
+        targetValue = if (landscape && chromeVisible) -(boxSize?.first ?: 0) * 0.16f else 0f,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "developImageShift",
+    )
 
     // 选裁切比例：必须从【原图】整幅重算，不能用已裁切的预览图 imgIntrinsic，否则越裁越小
     // （权威 cropToRatio 每次从 originalAspect 重算，幂等）
@@ -1352,47 +1423,90 @@ fun DevelopScreen(nav: AppNav) {
             if (chromeVisible) {
                 // 自定义顶栏：标题 + 预设 + 恢复原图。不用 GlassTopBar 是为避开 LiquidButton 的
                 // drawBackdrop LayoutModifier 干扰 Row 测量（标题被挤没、按钮叠左边）。
-                Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = requestBack)
-                    Text("显影", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-                    // 专业模式开关：关=简洁版（隐藏专业参数），开=显示全部参数
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp))
-                            .background(if (proMode) colors.brandPrimary else colors.bgSurface.copy(alpha = 0.6f))
-                            .then(if (proMode) Modifier else Modifier.border(1.dp, colors.textTertiary.copy(0.4f), RoundedCornerShape(16.dp)))
-                            .clickable { proMode = !proMode }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Text("专业", color = if (proMode) colors.textInverse else colors.textSecondary,
-                            fontSize = 12.sp, fontWeight = if (proMode) FontWeight.Bold else FontWeight.Normal)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    GlassIconButton(AppIcons.Bookmark, "预设", backdrop, onClick = {
-                        // 不能设 chromeVisible=false：预设面板嵌在 AnimatedVisibility(chromeVisible) 内，
-                        // 隐藏 chromeVisible 会让整个 overlay（含本面板+遮罩）退出 → 面板闪退、遮罩消失导致穿透。
-                        // 面板自带全屏遮罩（见 showPresetPanel）已能拦截底层 tab 点击，无需收起 chrome。
-                        showMeterPicker = false
-                        showPaperPicker = false
-                        showPresetPanel = true
-                    })
-                    Spacer(Modifier.width(8.dp))
-                    // 恢复原图按钮：底下叠加载指示器（渲染时显示，按钮盖在其上）
-                    Box(contentAlignment = Alignment.Center) {
-                        if (rendering || backFlushing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(40.dp),
-                                color = colors.brandPrimary,
-                                strokeWidth = 3.dp,
-                            )
+                if (landscape) {
+                    // 横屏：专业 / 预设 / 恢复原图 竖直排列在左侧
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        Box(Modifier.align(Alignment.TopStart).padding(12.dp)) {
+                            GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = requestBack)
                         }
-                        GlassIconButton(AppIcons.Undo, "恢复原图", backdrop, onClick = { showRestoreConfirm = true })
+                        Text(
+                            "显影", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+                        )
+                        Column(
+                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                                    .background(if (proMode) colors.brandPrimary else colors.bgSurface.copy(alpha = 0.6f))
+                                    .then(if (proMode) Modifier else Modifier.border(1.dp, colors.textTertiary.copy(0.4f), RoundedCornerShape(16.dp)))
+                                    .clickable { proMode = !proMode }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Text("专业", color = if (proMode) colors.textInverse else colors.textSecondary,
+                                    fontSize = 12.sp, fontWeight = if (proMode) FontWeight.Bold else FontWeight.Normal)
+                            }
+                            GlassIconButton(AppIcons.Bookmark, "预设", backdrop, onClick = {
+                                showMeterPicker = false
+                                showPaperPicker = false
+                                showPresetPanel = true
+                            })
+                            Box(contentAlignment = Alignment.Center) {
+                                if (rendering || backFlushing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(40.dp),
+                                        color = colors.brandPrimary,
+                                        strokeWidth = 3.dp,
+                                    )
+                                }
+                                GlassIconButton(AppIcons.Undo, "恢复原图", backdrop, onClick = { showRestoreConfirm = true })
+                            }
+                            if (backFlushing) {
+                                Text("正在保存…", color = colors.textSecondary, fontSize = 11.sp)
+                            }
+                        }
                     }
-                    if (backFlushing) {
-                        Text("正在保存…", color = colors.textSecondary, fontSize = 11.sp)
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = requestBack)
+                        Text("显影", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                        // 专业模式开关：关=简洁版（隐藏专业参数），开=显示全部参数
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                                .background(if (proMode) colors.brandPrimary else colors.bgSurface.copy(alpha = 0.6f))
+                                .then(if (proMode) Modifier else Modifier.border(1.dp, colors.textTertiary.copy(0.4f), RoundedCornerShape(16.dp)))
+                                .clickable { proMode = !proMode }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text("专业", color = if (proMode) colors.textInverse else colors.textSecondary,
+                                fontSize = 12.sp, fontWeight = if (proMode) FontWeight.Bold else FontWeight.Normal)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        GlassIconButton(AppIcons.Bookmark, "预设", backdrop, onClick = {
+                            showMeterPicker = false
+                            showPaperPicker = false
+                            showPresetPanel = true
+                        })
+                        Spacer(Modifier.width(8.dp))
+                        Box(contentAlignment = Alignment.Center) {
+                            if (rendering || backFlushing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(40.dp),
+                                    color = colors.brandPrimary,
+                                    strokeWidth = 3.dp,
+                                )
+                            }
+                            GlassIconButton(AppIcons.Undo, "恢复原图", backdrop, onClick = { showRestoreConfirm = true })
+                        }
+                        if (backFlushing) {
+                            Text("正在保存…", color = colors.textSecondary, fontSize = 11.sp)
+                        }
                     }
                 }
             }
@@ -1438,6 +1552,7 @@ fun DevelopScreen(nav: AppNav) {
                         .graphicsLayer {
                             scaleX = imageScale
                             scaleY = imageScale
+                            translationX = imageShift
                         }
                         .zoomable(
                             zoomState,
@@ -1486,11 +1601,117 @@ fun DevelopScreen(nav: AppNav) {
         overlay = { backdrop ->
             AnimatedVisibility(
                 visible = chromeVisible,
-                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+                // 横屏：面板从右往左弹出；竖屏保持底部上滑
+                enter = if (landscape) slideInHorizontally(initialOffsetX = { it }) + fadeIn()
+                        else slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+                exit = if (landscape) slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                       else slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = if (landscape) Alignment.CenterEnd else Alignment.BottomCenter,
+                ) {
+            if (landscape) {
+                // 横屏：面板从右往左展开，Tab 竖排在右缘
+                Row(modifier = Modifier.fillMaxWidth().align(Alignment.CenterEnd).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        // 面板：LiquidMorphPanel 高度随内容弹簧动画（对齐 lazyfilm）
+                        LiquidMorphPanel(
+                            backdrop = backdrop,
+                            contentKey = if (tab == 2) "optics_$subTab" else "tab_$tab",
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            // 限高 320dp，超出内部滚动（面板内容多时不撑满屏幕）
+                            Box(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                                when (tab) {
+                                    0 -> FilmTabPanel(
+                                        films, filmId, { id ->
+                                            filmId = id
+                                            // 对齐权威 pickFilmCard:4007-4008：按胶片声明的 targetPrint 切相纸，
+                                            // 且必须在相纸目录内才生效（正片无 targetPrint → 相纸保持不变）。
+                                            val targetPrint = films.firstOrNull { it.id == id }?.targetPrint.orEmpty()
+                                            if (targetPrint.isNotEmpty() && papers.any { it.id == targetPrint }) {
+                                                paperId = targetPrint
+                                            }
+                                            markEdited()
+                                        },
+                                        papers, paperId, { paperId = it; if (it == PAPER_NONE) tab = 0; markEdited() },
+                                        wireState,
+                                        showMeterPicker, { showMeterPicker = it },
+                                        showPaperPicker, { showPaperPicker = it },
+                                        showFilmBrand, { showFilmBrand = it },
+                                        backdrop,
+                                        onEdit = markEdited,
+                                        onRestore = restoreOriginal,
+                                        isShowingOriginal = filmId == FILM_NONE,
+                                    )
+                                    else -> ParamTabPanel(
+                                        tabSpec = PARAM_TABS[tab],
+                                        subTab = if (tab == 2 || tab == 3 || tab == 4) subTab else 0,
+                                        onSubTab = { subTab = it },
+                                        wireState = wireState,
+                                        backdrop = backdrop,
+                                        onDragStart = { previewLongEdge = 800; markEdited() },
+                                        onDragEnd = { previewLongEdge = null },
+                                        onEdit = markEdited,
+                                        cropPending = cropPending,
+                                        cropRatioIdx = cropRatioIdx,
+                                        onCropRatio = onCropRatio,
+                                        onCropApply = onCropApply,
+                                        onQuarter = onQuarter,
+                                        showGuideLines = showGuideLines,
+                                        onGuideChange = { showGuideLines = it },
+                                        fmtCardIdx = fmtCardIdx,
+                                        overscanOn = (wireState["overscan_active"] as? Boolean) ?: false,
+                                        onFormatPick = onFormatPick,
+                                        // 手动开片边：权威 toggle 时校验画面比例，无 gate 匹配则拒绝（高危 bug）
+                                        onOverscanToggle = { on ->
+                                            wireState["overscan_active"] = on
+                                            if (on) ensureCropMatchesGate()
+                                            markEdited()
+                                        },
+                                        proMode = proMode,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    val landscapeDisabled = when {
+                        paperId == PAPER_NONE -> setOf(1, 2, 3, 4)
+                        filmId == FILM_NONE -> setOf(1, 2)
+                        else -> emptySet()
+                    }
+                    Column(
+                        modifier = Modifier.width(72.dp).padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        tabLabels.forEachIndexed { index, label ->
+                            val disabled = index in landscapeDisabled
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(68.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (index == tab) colors.brandPrimary else colors.bgSurface.copy(alpha = 0.6f))
+                                    .clickable(enabled = !disabled) {
+                                        if (index != tab && !disabled) { tab = index; subTab = 0 }
+                                    }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                VerticalText(
+                                    label,
+                                    color = if (index == tab) colors.textInverse else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth()) {
                         // 面板：LiquidMorphPanel 高度随内容弹簧动画（对齐 lazyfilm）
                         LiquidMorphPanel(
                             backdrop = backdrop,
@@ -1587,7 +1808,8 @@ fun DevelopScreen(nav: AppNav) {
                                 }
                             }
                         }
-                    }
+                }
+            }
 
                     // 恢复原图二次确认：锚定顶栏撤销按钮下方（参考详情页删除确认弹窗）
                     AnimatedVisibility(

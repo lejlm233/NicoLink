@@ -1,7 +1,9 @@
 package com.filmlens.nicolink.ui.screen
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,6 +91,7 @@ import com.filmlens.nicolink.ui.UiPrefs
 import com.filmlens.nicolink.ui.shared.GlassPage
 import com.filmlens.nicolink.ui.shared.GlassTopBar
 import com.filmlens.nicolink.ui.shared.SectionTitle
+import com.filmlens.nicolink.ui.shared.isLandscape
 import com.filmlens.nicolink.ui.theme.AppIcons
 import com.filmlens.nicolink.ui.theme.LazyFilmColors
 import com.filmlens.nicolink.ui.theme.LocalLazyFilmColors
@@ -1175,6 +1179,7 @@ fun CameraConnectedPopup(
 ) {
     val context = LocalContext.current
     val colors = LocalLazyFilmColors.current
+    val landscape = isLandscape()
     val hapticView = LocalView.current
     val hapticEnabled = LocalHapticEnabled.current
     var visible by remember { mutableStateOf(false) }
@@ -1207,7 +1212,8 @@ fun CameraConnectedPopup(
 
     Box(
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
+        // 横屏：半屏宽 / 80% 高，屏幕居中；竖屏保持底部弹出
+        contentAlignment = if (landscape) Alignment.Center else Alignment.BottomCenter,
     ) {
         // 点击遮罩关闭（与滑出同源：直接 onDismiss）
         Box(
@@ -1217,9 +1223,15 @@ fun CameraConnectedPopup(
         )
         AnimatedVisibility(
             visible = visible,
-            modifier = Modifier.fillMaxWidth(0.9f).padding(bottom = 24.dp),
-            enter = slideInVertically(animationSpec = tween(350)) { it },
-            exit = slideOutVertically(animationSpec = tween(300)) { it },
+            modifier = if (landscape) {
+                Modifier.fillMaxWidth(0.5f).fillMaxHeight(0.8f)
+            } else {
+                Modifier.fillMaxWidth(0.9f).padding(bottom = 24.dp)
+            },
+            enter = if (landscape) slideInHorizontally(animationSpec = tween(350)) { it }
+                    else slideInVertically(animationSpec = tween(350)) { it },
+            exit = if (landscape) slideOutHorizontally(animationSpec = tween(300)) { it }
+                   else slideOutVertically(animationSpec = tween(300)) { it },
         ) {
             com.filmlens.nicolink.ui.shared.liquid.LiquidPanel(
                 backdrop = backdrop,
