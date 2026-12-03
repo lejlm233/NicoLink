@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -110,6 +111,96 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.SemiBold,
         modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
+}
+
+// ─────────── 分组格式筛选（本机/相机日期标题旁的 JPG / RAW 标签） ───────────
+
+/** 格式筛选位：JPG 桶含 MP4 等普通格式；RAW 桶含 MOV */
+const val FMT_JPG = 1
+const val FMT_RAW = 2
+
+/** 两个 JPG / RAW 筛选标签；选中=实心品牌色，取消=描边淡底 */
+@Composable
+fun FormatFilterChips(
+    mask: Int,
+    onToggle: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FormatFilterChip("JPG", mask and FMT_JPG != 0) { onToggle(FMT_JPG) }
+        FormatFilterChip("RAW", mask and FMT_RAW != 0) { onToggle(FMT_RAW) }
+    }
+}
+
+@Composable
+private fun FormatFilterChip(label: String, active: Boolean, onClick: () -> Unit) {
+    val colors = LocalLazyFilmColors.current
+    val shape = RoundedCornerShape(50)
+    Text(
+        text = label,
+        color = if (active) Color.White else colors.textSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(shape)
+            .border(1.dp, if (active) colors.brandPrimary else colors.textDisabled.copy(alpha = 0.5f), shape)
+            .background(if (active) colors.brandPrimary else colors.bgSurface.copy(alpha = 0.6f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+// ─────────── 分组整组勾选（多选态下出现在日期/月份标题旁） ───────────
+
+/** 分组选中状态：无 / 部分 / 全选 */
+enum class GroupSelectState { NONE, PARTIAL, ALL }
+
+/** 按组内已选数量推导勾选状态 */
+fun groupSelectState(selectedCount: Int, total: Int): GroupSelectState = when {
+    total <= 0 || selectedCount <= 0 -> GroupSelectState.NONE
+    selectedCount >= total -> GroupSelectState.ALL
+    else -> GroupSelectState.PARTIAL
+}
+
+/**
+ * 分组标题旁的整组勾选按钮：多选态下显示。
+ * 点一下全选该组（部分选中时点一下也补全为全选），再点一下取消该组；
+ * 多个分组互不冲突，可与单张勾选结果并存。
+ */
+@Composable
+fun GroupSelectCheckBox(
+    state: GroupSelectState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalLazyFilmColors.current
+    val blue = Color(0xFF2196F3)
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .then(
+                when (state) {
+                    GroupSelectState.ALL -> Modifier.background(blue)
+                    GroupSelectState.PARTIAL ->
+                        Modifier.background(blue.copy(alpha = 0.35f)).border(2.dp, blue, CircleShape)
+                    GroupSelectState.NONE ->
+                        Modifier.border(2.dp, colors.textSecondary.copy(alpha = 0.65f), CircleShape)
+                }
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (state) {
+            GroupSelectState.ALL -> Icon(
+                AppIcons.Check, "已全选该组", tint = Color.White, modifier = Modifier.size(12.dp)
+            )
+            GroupSelectState.PARTIAL -> Box(
+                Modifier.size(10.dp, 2.dp).clip(CircleShape).background(Color.White)
+            )
+            GroupSelectState.NONE -> Unit
+        }
+    }
 }
 
 /** 通用占位卡片：图标 + 标题 + 副标题，用于连接相机 / 添加相机等入口 */

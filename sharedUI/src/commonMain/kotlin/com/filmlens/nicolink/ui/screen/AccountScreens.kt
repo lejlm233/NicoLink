@@ -72,6 +72,7 @@ import androidx.compose.foundation.Image
 import coil3.compose.AsyncImage
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
+import com.filmlens.nicolink.camera.CameraModelArt
 import com.filmlens.nicolink.camera.CameraSession
 import com.filmlens.nicolink.camera.CameraStore
 import com.filmlens.nicolink.camera.SavedCamera
@@ -826,9 +827,7 @@ private fun SavedCameraImage(
     val context = LocalContext.current
     val colors = LocalLazyFilmColors.current
     val bitmap = remember(modelHint) {
-        val key = modelHint.lowercase().replace("nikon", "").replace(" ", "").replace("-", "").trim()
-        val assets = listOf("Z30", "Z6II", "Z7II", "Z8", "Z9", "Zf", "Zfc", "Z50II", "Z5II", "Z5IIC", "Z6III")
-        val match = assets.firstOrNull { it.lowercase() == key }
+        val match = CameraModelArt.assetFor(modelHint)
         if (match != null) {
             try {
                 context.assets.open("camera_shelf/$match.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }

@@ -58,6 +58,10 @@ data class PhotoItem(
     }
 }
 
+/** 格式筛选桶：1=JPG（普通图片含 MP4 等），2=RAW（含 MOV） */
+val PhotoItem.formatBucket: Int
+    get() = if (isRaw || displayName.endsWith(".mov", true)) 2 else 1
+
 /**
  * 只读访问 App 专属图片目录（Android/data/<pkg>/files/Pictures/NicoLink）。
  * 该目录属于 App 自身，无需 READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE 权限。
@@ -363,7 +367,12 @@ data class PhotoGroup(val label: String, val photos: List<PhotoItem>)
 
 /** 月份分组网格条目：Header=整行月份标题，Photo=单格照片 */
 sealed class MonthGridEntry {
-    data class Header(val key: String, val label: String) : MonthGridEntry()
+    data class Header(
+        val key: String,
+        val label: String,
+        /** 该分组下的照片展示名（多选态下整组勾选用） */
+        val photoNames: List<String> = emptyList(),
+    ) : MonthGridEntry()
     data class Photo(val photo: PhotoItem) : MonthGridEntry()
 }
 
@@ -375,6 +384,18 @@ class MonthGrid(
     /** 照片下标 → 其所属分组标题的网格条目下标（跳转锚点，跳过去标题可见） */
     val headerGridIdx: IntArray,
 )
+
+/** 照片所属分组 key（M月 / Q季 / Y年），与 buildMonthGrid 的 Header.key 一致 */
+fun monthGroupKey(photo: PhotoItem, thisYear: Int = Calendar.getInstance().get(Calendar.YEAR)): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = photo.dateAdded * 1000L }
+    val y = cal.get(Calendar.YEAR)
+    val m = cal.get(Calendar.MONTH) + 1
+    return when {
+        y == thisYear -> "M$m"
+        y == thisYear - 1 -> "Q${(m - 1) / 3 + 1}"
+        else -> "Y$y"
+    }
+}
 
 /**
  * 按「本年度按月 / 上一年按季 / 更早按年」聚合（与时间轴刻度同源）。
@@ -392,15 +413,11 @@ fun buildMonthGrid(photos: List<PhotoItem>): MonthGrid {
         cal.timeInMillis = p.dateAdded * 1000L
         val y = cal.get(Calendar.YEAR)
         val m = cal.get(Calendar.MONTH) + 1
-        val key: String
-        val label: String
-        when {
-            y == thisYear -> { key = "M$m"; label = "${m}月" }
-            y == thisYear - 1 -> {
-                val q = (m - 1) / 3 + 1
-                key = "Q$q"; label = "${y % 100}年Q$q"
-            }
-            else -> { key = "Y$y"; label = "${y}年" }
+        val key = monthGroupKey(p, thisYear)
+        val label = when {
+            y == thisYear -> "${m}月"
+            y == thisYear - 1 -> "${y % 100}年Q${(m - 1) / 3 + 1}"
+            else -> "${y}年"
         }
         if (key != curKey) {
             curKey = key
@@ -411,5 +428,48 @@ fun buildMonthGrid(photos: List<PhotoItem>): MonthGrid {
         entries.add(MonthGridEntry.Photo(p))
         photoGridIdx[idx] = entries.size - 1
     }
+    // 给每个标题回填其分组内的照片名单（从标题后连续 Photo 条目取），供整组勾选使用。
+    // 只改 Header 内容、不改条目数量与顺序，photoGridIdx/headerGridIdx 仍然有效。
+    for (i in entries.indices) {
+        val header = entries[i] as? MonthGridEntry.Header ?: continue
+        val names = mutableListOf<String>()
+        var j = i + 1
+        while (j < entries.size && entries[j] is MonthGridEntry.Photo) {
+            names.add((entries[j] as MonthGridEntry.Photo).photo.displayName)
+            j++
+        }
+        entries[i] = header.copy(photoNames = names)
+    }
     return MonthGrid(entries, photoGridIdx, headerGridIdx)
+}
+
+/**
+ * 按分组格式掩码过滤网格条目：保留所有分组标题（即使整组被筛空，用户仍可点标题旁的 JPG/RAW 恢复），
+ * 只丢掉不允许的照片条目，并同步更新标题下的 photoNames 与索引表。
+ */
+fun filterMonthGrid(grid: MonthGrid, maskFor: (String) -> Int): MonthGrid {
+    val entries = mutableListOf<MonthGridEntry>()
+    val photoGridIdx = mutableListOf<Int>()
+    val headerGridIdx = mutableListOf<Int>()
+    var curKey = ""
+    var headerIdx = 0
+    grid.entries.forEach { entry ->
+        when (entry) {
+            is MonthGridEntry.Header -> {
+                curKey = entry.key
+                headerIdx = entries.size
+                entries.add(entry.copy(photoNames = emptyList()))
+            }
+            is MonthGridEntry.Photo -> {
+                if (maskFor(curKey) and entry.photo.formatBucket != 0) {
+                    headerGridIdx.add(headerIdx)
+                    photoGridIdx.add(entries.size)
+                    val h = entries[headerIdx] as MonthGridEntry.Header
+                    entries[headerIdx] = h.copy(photoNames = h.photoNames + entry.photo.displayName)
+                    entries.add(entry)
+                }
+            }
+        }
+    }
+    return MonthGrid(entries, photoGridIdx.toIntArray(), headerGridIdx.toIntArray())
 }

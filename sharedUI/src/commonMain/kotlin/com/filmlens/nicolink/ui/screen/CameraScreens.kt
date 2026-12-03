@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +98,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import com.filmlens.nicolink.camera.CameraModelArt
 import com.filmlens.nicolink.camera.CameraObject
 import com.filmlens.nicolink.camera.CameraSession
 import com.filmlens.nicolink.camera.ExposureInfo
@@ -107,12 +109,15 @@ import com.filmlens.nicolink.ui.AppNav
 import com.filmlens.nicolink.ui.Route
 import com.filmlens.nicolink.ui.UiPrefs
 import com.filmlens.nicolink.ui.shared.EmptyHint
+import com.filmlens.nicolink.ui.shared.FormatFilterChips
+import com.filmlens.nicolink.ui.shared.GroupSelectCheckBox
 import com.filmlens.nicolink.ui.shared.GlassIconButton
 import com.filmlens.nicolink.ui.shared.GlassPage
 import com.filmlens.nicolink.ui.shared.GlassPrimaryButton
 import com.filmlens.nicolink.ui.shared.GlassTopBar
 import com.filmlens.nicolink.ui.shared.PlaceholderCard
 import com.filmlens.nicolink.ui.shared.SectionTitle
+import com.filmlens.nicolink.ui.shared.groupSelectState
 import com.filmlens.nicolink.ui.shared.liquid.LiquidButton
 import com.filmlens.nicolink.ui.shared.liquid.LiquidPanel
 import com.filmlens.nicolink.ui.theme.AppIcons
@@ -129,7 +134,12 @@ import net.engawapg.lib.zoomable.zoomable
 
 /** 相机照片按日分组条目：Header=整行日期标题，Photo=单格照片 */
 private sealed class CameraGridEntry {
-    data class Header(val key: String, val label: String) : CameraGridEntry()
+    data class Header(
+        val key: String,
+        val label: String,
+        /** 该日期下的照片句柄（多选态下整组勾选用） */
+        val handles: List<Int> = emptyList(),
+    ) : CameraGridEntry()
     data class Photo(val obj: CameraObject) : CameraGridEntry()
 }
 
@@ -173,6 +183,44 @@ private fun buildCameraDayGrid(objects: List<CameraObject>): List<CameraGridEntr
         }
         out.add(CameraGridEntry.Photo(obj))
     }
+    // 回填每个日期标题下的照片句柄（标题后连续的 Photo），供整组勾选使用
+    for (i in out.indices) {
+        val header = out[i] as? CameraGridEntry.Header ?: continue
+        val handles = mutableListOf<Int>()
+        var j = i + 1
+        while (j < out.size && out[j] is CameraGridEntry.Photo) {
+            handles.add((out[j] as CameraGridEntry.Photo).obj.handle)
+            j++
+        }
+        out[i] = header.copy(handles = handles)
+    }
+    return out
+}
+
+/** 按分组格式掩码过滤相机网格条目：保留空的日期标题，便于点 JPG / RAW 恢复 */
+private fun filterCameraDayGrid(
+    entries: List<CameraGridEntry>,
+    maskFor: (String) -> Int,
+): List<CameraGridEntry> {
+    val out = mutableListOf<CameraGridEntry>()
+    var curKey = ""
+    var headerPos = -1
+    entries.forEach { entry ->
+        when (entry) {
+            is CameraGridEntry.Header -> {
+                curKey = entry.key
+                headerPos = out.size
+                out.add(entry.copy(handles = emptyList()))
+            }
+            is CameraGridEntry.Photo -> {
+                if (maskFor(curKey) and entry.obj.formatBucket != 0) {
+                    val h = out[headerPos] as CameraGridEntry.Header
+                    out[headerPos] = h.copy(handles = h.handles + entry.obj.handle)
+                    out.add(entry)
+                }
+            }
+        }
+    }
     return out
 }
 
@@ -182,9 +230,7 @@ private fun CameraModelIcon(model: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = LocalLazyFilmColors.current
     val bitmap = remember(model) {
-        val key = model.orEmpty().lowercase().replace("nikon", "").replace(" ", "").replace("-", "").trim()
-        val assets = listOf("Z30", "Z6II", "Z7II", "Z8", "Z9", "Zf", "Zfc", "Z50II", "Z5II", "Z5IIC", "Z6III")
-        val match = assets.firstOrNull { it.lowercase() == key }
+        val match = CameraModelArt.assetFor(model)
         if (match != null) {
             try {
                 context.assets.open("camera_models/$match.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
@@ -207,10 +253,25 @@ fun CameraTabContent(
     selectedHandles: Set<Int> = emptySet(),
     onSelectLongClick: (Int) -> Unit = {},
     onSelectToggle: (Int) -> Unit = {},
+    /** 整组勾选：参数为该日期标题下的全部照片句柄 */
+    onSelectToggleGroup: (List<Int>) -> Unit = {},
 ) {
     val colors = LocalLazyFilmColors.current
     val state = CameraSession.state
     val objects = CameraSession.objects
+    // 分组格式筛选：按「camera + 日期 key」独立并持久化（默认 3=全部显示）
+    val formatFilters = remember { mutableStateMapOf<String, Int>() }
+    fun formatMask(key: String): Int = formatFilters[key] ?: UiPrefs.photoFormatFilter("camera", key)
+    fun toggleFormat(key: String, bit: Int) {
+        val next = formatMask(key) xor bit
+        formatFilters[key] = next
+        UiPrefs.setPhotoFormatFilter("camera", key, next)
+    }
+    // 多选态不套筛选（筛选标签已隐藏），避免被筛掉的已选照片混进批量操作
+    val visibleCount = if (selectMode) objects.size else
+        objects.count { formatMask(cameraDayKey(it.captureDate)) and it.formatBucket != 0 }
+    val fullDayEntries = buildCameraDayGrid(objects)
+    val dayEntries = if (selectMode) fullDayEntries else filterCameraDayGrid(fullDayEntries) { formatMask(it) }
 
     LaunchedEffect(state.connected) {
         if (state.connected) CameraSession.refreshObjects()
@@ -340,7 +401,7 @@ fun CameraTabContent(
                     }
                 }
                 // 空状态与日志（跨整行）
-                if (objects.isEmpty() && !CameraSession.objectsLoading) {
+                if (visibleCount == 0 && !CameraSession.objectsLoading) {
                     item(span = { GridItemSpan(3) }) {
                         Column(modifier = Modifier.fillMaxWidth().padding(top = 32.dp)) {
                             Box(modifier = Modifier.padding(horizontal = 10.dp)) {
@@ -348,7 +409,8 @@ fun CameraTabContent(
                                 EmptyHint(when {
                                     err != null -> "照片读取失败：$err\n点右上角刷新重试"
                                     CameraSession.objectsDenied -> "相机处于拍摄模式，对象访问被锁\n请按相机背面的 ▶ 键切到回放模式，再点右上角刷新"
-                                    else -> "没有读到相机里的照片\n以下是最近协议日志，可能包含原因"
+                                    objects.isEmpty() -> "没有读到相机里的照片\n以下是最近协议日志，可能包含原因"
+                                    else -> "当前筛选下没有照片，点日期旁的 JPG / RAW 恢复显示"
                                 })
                             }
                             Spacer(Modifier.height(10.dp))
@@ -365,7 +427,6 @@ fun CameraTabContent(
                     }
                 }
                 // 图片网格：按日分组（日期 Header 跨整行，无右侧时间轴）
-                val dayEntries = buildCameraDayGrid(objects)
                 items(
                     items = dayEntries,
                     key = { entry ->
@@ -382,13 +443,34 @@ fun CameraTabContent(
                     }
                 ) { entry ->
                     when (entry) {
-                        is CameraGridEntry.Header -> Text(
-                            text = entry.label,
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)
-                        )
+                        is CameraGridEntry.Header -> Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = entry.label,
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selectMode) {
+                                // 多选态：只显示整组勾选圈，筛选标签隐藏
+                                GroupSelectCheckBox(
+                                    state = groupSelectState(
+                                        entry.handles.count { it in selectedHandles },
+                                        entry.handles.size,
+                                    ),
+                                    onClick = { onSelectToggleGroup(entry.handles) },
+                                )
+                            } else {
+                                // 普通态：JPG / RAW 筛选，按日期独立且持久化
+                                FormatFilterChips(
+                                    mask = formatMask(entry.key),
+                                    onToggle = { toggleFormat(entry.key, it) },
+                                )
+                            }
+                        }
                         is CameraGridEntry.Photo -> {
                             val obj = entry.obj
                             CameraPhotoTile(

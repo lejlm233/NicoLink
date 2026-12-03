@@ -19,6 +19,8 @@ object UiPrefs {
     private const val KEY_CAMERA_CLOUD_SYNC = "camera_cloud_sync_enabled"
     private const val KEY_LAZYFILM_SYNC = "lazyfilm_sync_enabled"
     private const val KEY_LAZYFILM_PRESET = "lazyfilm_preset_id"
+    /** 主页分组格式筛选（前缀 + tab scope + 分组 key）：位掩码 1=JPG(含MP4)，2=RAW(含MOV) */
+    private const val KEY_FORMAT_FILTER = "photo_format_filter"
     private var context: Context? = null
 
     fun init(context: Context) {
@@ -155,4 +157,17 @@ object UiPrefs {
             context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 ?.edit()?.putString(KEY_LAZYFILM_PRESET, value)?.apply()
         }
+
+    /**
+     * 主页某个分组的格式筛选掩码：bit0=JPG（含 MP4 等普通格式），bit1=RAW（含 MOV）。
+     * 按 tab scope + 分组 key 独立存储，默认 3（全部显示）。两个 bit 都为 0 表示该组不显示任何内容。
+     */
+    fun photoFormatFilter(scope: String, groupKey: String): Int =
+        context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getInt("${KEY_FORMAT_FILTER}_${scope}_${groupKey}", 3) ?: 3
+
+    fun setPhotoFormatFilter(scope: String, groupKey: String, mask: Int) {
+        context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.edit()?.putInt("${KEY_FORMAT_FILTER}_${scope}_${groupKey}", mask)?.apply()
+    }
 }

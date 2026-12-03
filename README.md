@@ -28,7 +28,7 @@ NicoLink 是一个第三方尼康相机连接与 spektrafilm 胶片显影 Androi
 ```
 androidApp/src/main/
   assets/spektralab/resources/     # 显影引擎资源（profiles/vulkan/光谱表，约 15MB）
-  assets/camera_shelf/             # 相机陈列架大图（11 张尼康机型透明 PNG，宽 480 压缩）
+  assets/camera_shelf/             # 相机陈列架大图（12 张尼康机型透明 PNG，宽 480 压缩）
   jniLibs/arm64-v8a/               # 7 个 .so（引擎 + LibRaw + jpeg/z/lcms/c++，约 15MB）
   java/app/spektralab/engine/      # GPL 引擎 JNI 门面（包名不可改，JNI 符号绑定）
   kotlin/com/filmlens/nicolink/

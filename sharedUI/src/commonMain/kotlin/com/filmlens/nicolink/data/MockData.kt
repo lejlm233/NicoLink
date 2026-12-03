@@ -1,6 +1,7 @@
 package com.filmlens.nicolink.data
 
 import android.content.Context
+import com.filmlens.nicolink.camera.CameraModelArt
 import java.io.File
 
 /**
@@ -9,7 +10,7 @@ import java.io.File
  *
  * 注入内容：
  * - 账号：假登录态（token/nickname/avatar/email），头像用内置 a01~a20
- * - 相机陈列架：全部 11 款尼康机型，随机连接时长/快门次数
+ * - 相机陈列架：全部已有机型图片（含 Z70），随机连接时长/快门次数
  * - 热力图：近 9 个月随机按天计数
  */
 object MockData {
@@ -18,9 +19,7 @@ object MockData {
     private const val UI_PREFS = "nicolink_ui"
     private const val FAVOURITES_PREFS = "nicolink_camera_favourites"
 
-    private val NIKON_MODELS = listOf(
-        "Z30", "Z50II", "Z5II", "Z5IIC", "Z6II", "Z6III", "Z7II", "Z8", "Z9", "Zf", "Zfc"
-    )
+    private val NIKON_MODELS = CameraModelArt.assets
 
     fun isCanary(context: Context): Boolean =
         context.packageName == "com.filmlens.nicolink.canary" || context.packageName.endsWith(".canary")

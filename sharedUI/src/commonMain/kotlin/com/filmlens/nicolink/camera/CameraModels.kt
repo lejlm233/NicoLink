@@ -92,6 +92,10 @@ data class CameraObject(
             return n.endsWith(".mov") || n.endsWith(".mp4")
         }
 
+    /** 格式筛选桶：1=JPG（普通图片含 MP4 等），2=RAW（含 MOV） */
+    val formatBucket: Int
+        get() = if (isRaw || filename.endsWith(".mov", true)) 2 else 1
+
     /** 下载落盘的 mime */
     val mimeType: String
         get() {
@@ -146,6 +150,50 @@ fun splitCameraName(name: String): Pair<String, String> {
         if (model.isNotBlank()) return "Nikon" to model
     }
     return "Nikon" to trimmed
+}
+
+/**
+ * 机型图片资源匹配：同一个资源名同时用于 assets/camera_shelf 与 assets/camera_models。
+ * 相机返回的机型字符串写法不固定（Z70 / Z 70 / z70 / z 70 / NIKON Z-70 / Z70 (Body) 等），
+ * 先归一化再精确匹配，最后用包含关系兜底，避免已连上相机却因名字写法找不到图片。
+ */
+object CameraModelArt {
+    /** 已有图片的机型资源名（与两个 assets 目录文件名一致；新增机型只需加图片并在这里登记） */
+    val assets: List<String> = listOf(
+        "Z30", "Z50II", "Z5II", "Z5IIC", "Z6II", "Z6III", "Z7II", "Z8", "Z9", "Zf", "Zfc", "Z70",
+    )
+
+    /** 非标准写法的别名（归一化后的 key → 资源名） */
+    private val ALIASES = mapOf(
+        "z6markii" to "Z6II", "z6mark2" to "Z6II",
+        "z7markii" to "Z7II", "z7mark2" to "Z7II",
+        "z6markiii" to "Z6III", "z6mark3" to "Z6III",
+        "z50markii" to "Z50II", "z50mark2" to "Z50II",
+        "z5markii" to "Z5II", "z5mark2" to "Z5II",
+        "z70" to "Z70", // 显式兜底：Z 70 / z 70 / Z-70 等写法
+    )
+
+    /** 归一化：去括号后缀与品牌、去空格/分隔符、罗马数字转字母、统一小写 */
+    private fun keyOf(raw: String): String {
+        var s = raw.trim().lowercase()
+        s = s.replace(Regex("\\(.*?\\)|（.*?）|\\[.*?\\]"), "") // 去掉 (Body)/(套机) 等尾巴
+        s = s.replace("Ⅰ", "i").replace("Ⅱ", "ii").replace("Ⅲ", "iii").replace("Ⅳ", "iv")
+        s = s.replace("nikon", "").replace("尼康", "")
+        s = s.replace(Regex("[\\s\\u00A0\\u3000\\-_./\\\\]"), "")
+        return s.trim()
+    }
+
+    /** 由机型字符串找图片资源名；找不到返回 null，由调用方回退相机图标 */
+    fun assetFor(model: String?): String? {
+        val key = model?.let(::keyOf)?.takeIf { it.isNotBlank() } ?: return null
+        assets.firstOrNull { keyOf(it) == key }?.let { return it }
+        ALIASES[key]?.let { return it }
+        // 兜底：型号嵌在更长的描述里（如 "Z70 Body"、"Nikon Corporation Z 70"）
+        return assets.map { it to keyOf(it) }
+            .filter { (_, k) -> k.length >= 3 && key.contains(k) }
+            .maxByOrNull { (_, k) -> k.length }
+            ?.first
+    }
 }
 
 /** 累计毫秒数格式化为「X小时」/「X分」，陈列架空间有限只显示到最大单位 */

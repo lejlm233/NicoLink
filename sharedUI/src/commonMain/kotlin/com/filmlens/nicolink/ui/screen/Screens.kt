@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -68,6 +69,9 @@ import com.filmlens.nicolink.data.MonthGridEntry
 import com.filmlens.nicolink.data.PhotoItem
 import com.filmlens.nicolink.data.PhotoRepository
 import com.filmlens.nicolink.data.buildMonthGrid
+import com.filmlens.nicolink.data.filterMonthGrid
+import com.filmlens.nicolink.data.formatBucket
+import com.filmlens.nicolink.data.monthGroupKey
 import com.filmlens.nicolink.film.DevelopEdits
 import com.filmlens.nicolink.film.FilmParams
 import com.filmlens.nicolink.film.LocalFilmBridge
@@ -77,6 +81,8 @@ import com.filmlens.nicolink.ui.AppNav
 import com.filmlens.nicolink.ui.Route
 import com.filmlens.nicolink.ui.UiPrefs
 import com.filmlens.nicolink.ui.shared.EmptyHint
+import com.filmlens.nicolink.ui.shared.FormatFilterChips
+import com.filmlens.nicolink.ui.shared.GroupSelectCheckBox
 import com.filmlens.nicolink.ui.shared.GlassIconButton
 import com.filmlens.nicolink.ui.shared.GlassPage
 import com.filmlens.nicolink.ui.shared.GlassTopBar
@@ -84,6 +90,7 @@ import com.filmlens.nicolink.ui.shared.MonthTimelineOverlay
 import com.filmlens.nicolink.ui.shared.PhotoTile
 import com.filmlens.nicolink.ui.shared.PlaceholderCard
 import com.filmlens.nicolink.ui.shared.SectionTitle
+import com.filmlens.nicolink.ui.shared.groupSelectState
 import com.filmlens.nicolink.ui.shared.liquid.LiquidBottomTab
 import com.filmlens.nicolink.ui.shared.liquid.LiquidBottomTabs
 import com.filmlens.nicolink.ui.shared.liquid.LiquidButton
@@ -172,6 +179,18 @@ fun HomeScreen(
     fun toggleCameraSelection(handle: Int) {
         selectedCamera = if (handle in selectedCamera) selectedCamera - handle else selectedCamera + handle
     }
+    // 整组勾选：本机按现有月/季/年标题，相机按日标题；多个组可同时勾选、互不冲突，
+    // 且与单张勾选结果取并集。组内全选时再点一下取消该组，部分选中时点一下补全为全选。
+    fun toggleLocalGroup(names: List<String>) {
+        if (names.isEmpty()) return
+        val allSelected = names.all { it in selectedLocal }
+        selectedLocal = if (allSelected) selectedLocal - names.toSet() else selectedLocal + names
+    }
+    fun toggleCameraGroup(handles: List<Int>) {
+        if (handles.isEmpty()) return
+        val allSelected = handles.all { it in selectedCamera }
+        selectedCamera = if (allSelected) selectedCamera - handles.toSet() else selectedCamera + handles
+    }
 
     LaunchedEffect(batchToast) {
         if (batchToast != null) {
@@ -184,8 +203,22 @@ fun HomeScreen(
     val photos = nav.photosCache
     // M2：相机下载完成后刷新的计数（下载写入 App 目录后本机流要重读）
     val downloadedTick = CameraSession.downloadedTick
-    // 月/季/年分组网格：照片流与右缘时间轴共用（索引换算给时间轴跳转用）
-    val monthGrid = remember(photos) { buildMonthGrid(photos) }
+    // 分组格式筛选：每个分组独立，掩码由 UiPrefs 按 scope+分组 key 持久化（默认 3=全部显示）
+    val localFormatFilters = remember { mutableStateMapOf<String, Int>() }
+    fun localFormatMask(key: String): Int = localFormatFilters[key] ?: UiPrefs.photoFormatFilter("local", key)
+    fun toggleLocalFormat(key: String, bit: Int) {
+        val next = localFormatMask(key) xor bit
+        localFormatFilters[key] = next
+        UiPrefs.setPhotoFormatFilter("local", key, next)
+    }
+    // 月/季/年分组网格：照片流与右缘时间轴共用（索引换算给时间轴跳转用）。
+    // 多选态不套筛选（筛选标签也已隐藏），避免被筛掉的已选照片混进批量操作；
+    // 普通态按每组掩码过滤条目，但保留分组标题，筛空后仍可点 JPG / RAW 恢复。
+    val fullMonthGrid = remember(photos) { buildMonthGrid(photos) }
+    val monthGrid = if (selectedLocal.isNotEmpty()) fullMonthGrid
+    else filterMonthGrid(fullMonthGrid) { localFormatMask(it) }
+    val visibleCount = if (selectedLocal.isNotEmpty()) photos.size else
+        photos.count { localFormatMask(monthGroupKey(it)) and it.formatBucket != 0 }
     // 时间轴与照片流共享滚动状态（提升到 AppNav 持久持有，进详情返回后不丢失滚动位置）
     val gridState = nav.homeGridState
     // 照片流是否已滚动（滚动时在顶部盖渐变遮罩，保证左上角顶栏文字在浅色照片上可读）
@@ -356,6 +389,16 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // 整组都被筛掉时给个提示，但保留日期标题让用户能点 JPG / RAW 恢复
+                        if (visibleCount == 0) {
+                            item(span = { GridItemSpan(3) }) {
+                                Text(
+                                    "当前筛选下没有照片，点日期旁的 JPG / RAW 恢复显示",
+                                    color = colors.textSecondary, fontSize = 12.sp,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
                         items(
                             items = monthGrid.entries,
                             key = { entry ->
@@ -372,13 +415,34 @@ fun HomeScreen(
                             }
                         ) { entry ->
                             when (entry) {
-                                is MonthGridEntry.Header -> Text(
-                                    text = entry.label,
-                                    color = colors.textSecondary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)
-                                )
+                                is MonthGridEntry.Header -> Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = entry.label,
+                                        color = colors.textSecondary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (selectedLocal.isNotEmpty()) {
+                                        // 多选态：只显示整组勾选圈，筛选标签隐藏
+                                        GroupSelectCheckBox(
+                                            state = groupSelectState(
+                                                entry.photoNames.count { it in selectedLocal },
+                                                entry.photoNames.size,
+                                            ),
+                                            onClick = { toggleLocalGroup(entry.photoNames) },
+                                        )
+                                    } else {
+                                        // 普通态：JPG / RAW 筛选，按分组独立且持久化
+                                        FormatFilterChips(
+                                            mask = localFormatMask(entry.key),
+                                            onToggle = { toggleLocalFormat(entry.key, it) },
+                                        )
+                                    }
+                                }
                                 is MonthGridEntry.Photo -> PhotoTile(
                                     photo = entry.photo,
                                     onClick = { nav.openPhoto(entry.photo, photos) },
@@ -420,6 +484,7 @@ fun HomeScreen(
                     selectedHandles = selectedCamera,
                     onSelectLongClick = { enterCameraSelection(it) },
                     onSelectToggle = { toggleCameraSelection(it) },
+                    onSelectToggleGroup = { toggleCameraGroup(it) },
                 )
             }
         },
@@ -455,7 +520,7 @@ fun HomeScreen(
                     }
                 }
                 // 右缘时间轴（仅本机 Tab）：玻璃药丸是浮层，折射 content，不进被记录层
-                if (tab == 0 && photos.isNotEmpty() && !isSelectionActive) {
+                if (tab == 0 && visibleCount > 0 && !isSelectionActive) {
                     MonthTimelineOverlay(
                         monthGrid = monthGrid,
                         gridState = gridState,
