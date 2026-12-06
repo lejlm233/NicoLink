@@ -35,6 +35,8 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
+            // 端侧姿态识别（骨架吸附）：MediaPipe Tasks Vision，模型随 APK 打包
+            implementation(libs.mediapipe.tasks.vision)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)

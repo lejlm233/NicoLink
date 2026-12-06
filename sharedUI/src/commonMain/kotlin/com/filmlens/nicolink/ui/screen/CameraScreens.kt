@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -71,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -95,6 +99,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -125,6 +130,10 @@ import com.filmlens.nicolink.ui.shared.liquid.LiquidButton
 import com.filmlens.nicolink.ui.shared.liquid.LiquidPanel
 import com.filmlens.nicolink.ui.theme.AppIcons
 import com.filmlens.nicolink.ui.theme.LocalHapticEnabled
+import com.filmlens.nicolink.ui.AiGuideButtons
+import com.filmlens.nicolink.ui.AiGuideOverlay
+import com.filmlens.nicolink.ui.AiScriptSheet
+import com.filmlens.nicolink.ui.rememberAiScriptState
 import com.filmlens.nicolink.ui.theme.LocalLazyFilmColors
 import com.filmlens.nicolink.ui.theme.vibrateTap
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -1625,7 +1634,19 @@ private fun ParamPill(label: String, value: String?, modifier: Modifier = Modifi
 @Composable
 fun MonitorScreen(nav: AppNav) {
     val colors = LocalLazyFilmColors.current
+    val monitorContext = LocalContext.current
     val landscape = isLandscape()
+    // 监看页禁用横屏：进入锁竖屏，退出恢复原方向
+    val activity = monitorContext as? android.app.Activity
+    DisposableEffect(Unit) {
+        val previous = activity?.requestedOrientation
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDispose { if (previous != null && activity != null) activity.requestedOrientation = previous }
+    }
+    // 旋转预览：点快门右侧的按钮按 0→90→180→270 循环（状态本地持久化）
+    var previewRotation by remember { mutableIntStateOf(UiPrefs.monitorRotation) }
+    // 只有 90/270 才是竖屏取景：180 与 0 一样按正常布局显示传输/状态面板
+    val portraitPreview = previewRotation == 90 || previewRotation == 270
     val state = CameraSession.state
     val frame = CameraSession.liveFrame
     // 取景帧真实比例：横屏需同时受宽/高约束，不能只按宽度铺满，否则画面被裁切
@@ -1637,14 +1658,38 @@ fun MonitorScreen(nav: AppNav) {
     val transfer = CameraSession.transfer
     val autoTransfer = CameraSession.autoTransfer
     val autoDevelop = CameraSession.autoDevelopProgress
+    // 旋转模式下顶栏悬浮传输面板用的紧凑状态
+    val activeTransfer = transfer?.takeIf { !it.finished && it.error == null }
+    val isAuto = autoTransfer.active
+    val compactProgress = if (isAuto) {
+        if (activeTransfer?.filename == autoTransfer.currentName) activeTransfer?.fraction else 0f
+    } else {
+        activeTransfer?.fraction
+    }
+    val compactText = when {
+        isAuto -> "自动传输 ${autoTransfer.currentName.ifBlank { "准备中…" }}"
+        activeTransfer != null -> "传输 ${activeTransfer.filename}"
+        autoDevelop.active -> "自动显影 ${autoDevelop.currentName.ifBlank { "处理中…" }}"
+        transfer?.error != null -> "传输失败：${transfer.error}"
+        else -> "相机就绪 · 传输空闲"
+    }
     var hadConnection by remember { mutableStateOf(state.connected) }
-    var gridMode by remember { mutableIntStateOf(0) } // 0=关 1=九宫格 2=黄金
-    var showLevel by remember { mutableStateOf(false) } // 电子水平仪（相机传感器）
+    var gridMode by remember { mutableIntStateOf(UiPrefs.monitorGrid) } // 0=关 1=九宫格 2=黄金
+    var showLevel by remember { mutableStateOf(UiPrefs.monitorLevel) } // 电子水平仪（相机传感器）
     var showTimerPicker by remember { mutableStateOf(false) } // 定时选项面板
     var showIntervalPicker by remember { mutableStateOf(false) } // 间隔选项面板
     // P2 拍摄增强状态
     val captureMode = CameraSession.captureMode
     val timerSeconds = CameraSession.timerSeconds
+    // 定时秒数本地持久化：进入监看页先恢复上次设定，之后变更再回写（避免恢复前被旧值覆盖）
+    var timerRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        CameraSession.setTimer(UiPrefs.monitorTimer)
+        timerRestored = true
+    }
+    LaunchedEffect(timerSeconds) {
+        if (timerRestored) UiPrefs.monitorTimer = timerSeconds
+    }
     val intervalSeconds = CameraSession.intervalSeconds
     val intervalTaken = CameraSession.intervalTaken
     val countdown = CameraSession.captureCountdown
@@ -1665,6 +1710,46 @@ fun MonitorScreen(nav: AppNav) {
     val hapticView = LocalView.current
     val hapticEnabled = LocalHapticEnabled.current
     val hapticTap: () -> Unit = { vibrateTap(hapticView, hapticEnabled) }
+    // AI 剧本（右下角按钮 + 弹窗），状态自包含
+    val aiScript = rememberAiScriptState()
+    // 骨架吸附：不能把 frame 放进 LaunchedEffect 的 key——帧 16ms 一变会让检测协程不断被取消，
+    // 永远跑不完 MediaPipe。用 rememberUpdatedState 取最新帧，循环内自行限流。
+    val latestFrame = rememberUpdatedState(frame)
+    LaunchedEffect(aiScript.skeletonVisible, aiScript.hasSkeleton) {
+        while (isActive && aiScript.skeletonVisible && aiScript.hasSkeleton) {
+            val f = latestFrame.value
+            if (f != null && f.width > 0 && f.height > 0) {
+                val fw = f.width
+                val fh = f.height
+                // readPixels 参数顺序：(buffer, x, y, width, height, bufferOffset, stride)。
+                // 之前把 startY 写成 fw、width/height 写成 0，等于读 0×0 区域 → 全黑 → 检测不到人。
+                val full = IntArray(fw * fh)
+                f.readPixels(full, 0, 0, fw, fh, 0, fw)
+                val scale = minOf(1f, 512f / maxOf(fw, fh))
+                val w = maxOf(1, (fw * scale).toInt())
+                val h = maxOf(1, (fh * scale).toInt())
+                val px = IntArray(w * h)
+                for (y in 0 until h) {
+                    val sy = (y * fh / h).coerceIn(0, fh - 1)
+                    for (x in 0 until w) {
+                        val sx = (x * fw / w).coerceIn(0, fw - 1)
+                        px[y * w + x] = full[sy * fw + sx]
+                    }
+                }
+                val detected = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.filmlens.nicolink.camera.PoseGuideEngine.detect(monitorContext, px, w, h)
+                }
+                android.util.Log.e(
+                    "NicoSkel",
+                    "detect frame=${fw}x${fh} sample=${w}x${h} px0=${full[0]} pxMid=${full[full.size / 2]} person=${detected != null}",
+                )
+                aiScript.detectedFrame = detected
+            }
+            delay(180)
+        }
+    }
+    // 取景窗内 AI 按钮用的 backdrop（content 层拿不到 GlassPage 的 layer backdrop）
+    val aiButtonBackdrop = com.kyant.backdrop.backdrops.rememberCanvasBackdrop { drawRect(colors.bgSurface) }
 
     LaunchedEffect(captureMessage) {
         if (captureMessage != null) {
@@ -1744,35 +1829,13 @@ fun MonitorScreen(nav: AppNav) {
                     }
                 }
     }
-    val viewfinderPanel: @Composable (Modifier) -> Unit = { outerModifier ->
-                // 取景窗：严格按实际帧比例，Fit 不裁切 → 网格与画面像素对齐。
-                // 尺寸由调用方给（竖屏按宽度铺满，横屏按可用宽高等比适配）
-                // 617 机身化：取景窗嵌在凹槽金属 bezel 里（渐变框 + 1dp 描边 + 7dp 内衬 + 拉丝）
-                Box(
-                    modifier = outerModifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF4A4845), Color(0xFF232220), Color(0xFF3A3835))
-                            )
-                        )
-                        .border(1.dp, Color(0xFF5C5A56), RoundedCornerShape(10.dp))
-                        .padding(7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    XpanBrushedMetalOverlay(Modifier.matchParentSize())
-                    Box(
-                        modifier = Modifier.fillMaxWidth()
-                            .aspectRatio(frameAspect)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colors.viewfinderBackground),
-                        contentAlignment = Alignment.Center
-                    ) {
+    val viewfinderContent: @Composable BoxScope.() -> Unit = {
                     if (frame != null) {
                         Image(
                             bitmap = frame, contentDescription = "实时取景", contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                                 detectTapGestures { offset ->
+                                    // 触摸坐标是内容 Box 的布局坐标（旋转只作用于绘制层），直接用原比例换算
                                     val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
                                     CameraSession.touchFocus(nx, ny)
@@ -1834,8 +1897,94 @@ fun MonitorScreen(nav: AppNav) {
                             CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = colors.brandPrimary)
                         }
                     }
-                    }
+                    // ── AI 剧本/骨架引导浮层（完全复刻 lazyfilm：按钮样式 + 骨架吸附）──
+                    AiGuideOverlay(
+                        state = aiScript,
+                        frameProvider = { frame },
+                        modifier = Modifier.matchParentSize(),
+                        // 按钮由取景框容器固定在右下角，不跟随画面旋转
+                        includeButtons = false,
+                    )
+    }
+
+    val viewfinderPanel: @Composable (Modifier, com.kyant.backdrop.Backdrop, Int) -> Unit = { outerModifier, vfBackdrop, angle ->
+        if (angle == 0 || angle == 180) {
+            // 正常取景：完全保持原来的测量方式（按宽度铺满 + 帧比例），不引入包裹层
+            Box(
+                modifier = outerModifier.clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF4A4845), Color(0xFF232220), Color(0xFF3A3835))))
+                    .border(1.dp, Color(0xFF5C5A56), RoundedCornerShape(10.dp)).padding(7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                XpanBrushedMetalOverlay(Modifier.matchParentSize())
+                Box(
+                    modifier = Modifier.fillMaxWidth().aspectRatio(frameAspect)
+                        .graphicsLayer { rotationZ = angle.toFloat() }
+                        .clip(RoundedCornerShape(4.dp)).background(colors.viewfinderBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    viewfinderContent()
                 }
+                // AI 按钮固定在取景框右下角，不随画面旋转
+                AiGuideButtons(state = aiScript)
+            }
+        } else {
+            // 竖屏取景：取景框本身改成竖屏比例并受可用高度约束；画面按宽=框高/高=框宽旋转 90° 铺满
+            BoxWithConstraints(modifier = outerModifier, contentAlignment = Alignment.Center) {
+                // 取景框按宽度收窄（高度由帧比例决定），给状态/参数面板留出正常间距
+                val bezelW = maxWidth * 0.88f
+                val bezelH = minOf(maxHeight * 0.85f, bezelW * frameAspect)
+                Box(
+                    modifier = Modifier.size(bezelW, bezelH).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF4A4845), Color(0xFF232220), Color(0xFF3A3835))))
+                        .border(1.dp, Color(0xFF5C5A56), RoundedCornerShape(10.dp)).padding(7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    XpanBrushedMetalOverlay(Modifier.matchParentSize())
+                    Box(
+                        // requiredSize：旋转后的内容宽 = 框高，会超过父框宽度，必须忽略父级约束，否则被钳成方形出黑边
+                        modifier = Modifier.requiredSize(bezelH - 14.dp, bezelW - 14.dp)
+                            .graphicsLayer { rotationZ = angle.toFloat() }
+                            .clip(RoundedCornerShape(4.dp)).background(colors.viewfinderBackground),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        viewfinderContent()
+                    }
+                    // 状态信息直接做进取景框 HUD：左上直方图，右上电量/容量；型号不再显示
+                    Box(
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                            .size(width = 76.dp, height = 40.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(1.dp, Color(0xFF8C6D2F), RoundedCornerShape(4.dp)),
+                    ) { HistogramOverlay(histogram, Modifier.padding(2.dp)) }
+                    Row(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BatteryIcon(state.battery)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "${state.battery ?: "--"}%", color = Color(0xFFE8DCC0),
+                            fontSize = 10.sp, fontFamily = FontFamily.Serif,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            AppIcons.SdCard, contentDescription = "容量",
+                            tint = Color(0xFFC9A227), modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            state.freeBytes?.let { formatBytes(it) } ?: "--",
+                            color = Color(0xFFE8DCC0), fontSize = 10.sp, fontFamily = FontFamily.Serif,
+                        )
+                    }
+                    // AI 按钮固定在取景框右下角，不随画面旋转
+                    AiGuideButtons(state = aiScript)
+                }
+            }
+        }
     }
     val statusPanel: @Composable () -> Unit = {
                 Column(
@@ -1898,12 +2047,20 @@ fun MonitorScreen(nav: AppNav) {
         val buttons: @Composable () -> Unit = {
             GlassIconButton(
                 if (gridMode == 1) AppIcons.Grid else if (gridMode == 2) AppIcons.GridGolden else AppIcons.Grid,
-                "网格", backdrop, onClick = { hapticTap(); gridMode = (gridMode + 1) % 3 },
+                "网格", backdrop, onClick = {
+                    hapticTap()
+                    gridMode = (gridMode + 1) % 3
+                    UiPrefs.monitorGrid = gridMode
+                },
                 tint = if (gridMode != 0) activeTint else Color.White,
             )
             GlassIconButton(
                 AppIcons.GridGolden, "水平仪", backdrop,
-                onClick = { hapticTap(); showLevel = !showLevel },
+                onClick = {
+                    hapticTap()
+                    showLevel = !showLevel
+                    UiPrefs.monitorLevel = showLevel
+                },
                 tint = if (showLevel) activeTint else Color.White,
             )
             GlassIconButton(
@@ -1931,24 +2088,7 @@ fun MonitorScreen(nav: AppNav) {
                 },
                 tint = if (intervalSeconds > 0 || showIntervalPicker) activeTint else Color.White,
             )
-            GlassIconButton(
-                when (captureMode) {
-                    "video" -> AppIcons.Video
-                    "bulb" -> AppIcons.CameraIris
-                    else -> AppIcons.PhotoCamera
-                },
-                "模式切换", backdrop,
-                onClick = {
-                    hapticTap()
-                    val next = when (captureMode) {
-                        "photo" -> "video"
-                        "video" -> "bulb"
-                        else -> "photo"
-                    }
-                    CameraSession.switchCaptureMode(next)
-                },
-                tint = if (captureMode != "photo") activeTint else Color.White,
-            )
+            // 模式切换按钮已移到快门左边，这里不再重复
         }
         if (vertical) {
             Column(
@@ -1965,43 +2105,77 @@ fun MonitorScreen(nav: AppNav) {
 
     val shutterControl: @Composable (com.kyant.backdrop.Backdrop) -> Unit = { backdrop ->
                     val shutterDanger = captureMode != "video" || !videoRecording
-                    LiquidButton(
-                        onClick = {
-                            vibrateTap(hapticView, hapticEnabled)
-                            CameraSession.capture()
-                        },
-                        backdrop = backdrop, modifier = Modifier.size(76.dp), height = 76.dp, horizontalPadding = 0.dp,
-                        tint = Color.Unspecified,
-                        surfaceColor = Color.Unspecified,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // 617 铜质快门：双层径向渐变 + 3dp 铜边 + 内圈
-                        Box(
-                            modifier = Modifier.size(72.dp).clip(CircleShape)
-                                .border(3.dp, Color(0xFF8A5F32), CircleShape)
-                                .background(Brush.radialGradient(listOf(Color(0xFFD9A96B), Color(0xFF9A6B38)))),
-                            contentAlignment = Alignment.Center,
+                        // 模式切换按钮放在快门左边，与右侧旋转按钮对称
+                        GlassIconButton(
+                            when (captureMode) {
+                                "video" -> AppIcons.Video
+                                "bulb" -> AppIcons.CameraIris
+                                else -> AppIcons.PhotoCamera
+                            },
+                            "模式切换", backdrop,
+                            onClick = {
+                                hapticTap()
+                                val next = when (captureMode) {
+                                    "photo" -> "video"
+                                    "video" -> "bulb"
+                                    else -> "photo"
+                                }
+                                CameraSession.switchCaptureMode(next)
+                            },
+                            tint = if (captureMode != "photo") activeTint else Color.White,
+                        )
+                        LiquidButton(
+                            onClick = {
+                                vibrateTap(hapticView, hapticEnabled)
+                                CameraSession.capture()
+                            },
+                            backdrop = backdrop, modifier = Modifier.size(76.dp), height = 76.dp, horizontalPadding = 0.dp,
+                            tint = Color.Unspecified,
+                            surfaceColor = Color.Unspecified,
                         ) {
+                            // 617 铜质快门：双层径向渐变 + 3dp 铜边 + 内圈
                             Box(
-                                modifier = Modifier.size(48.dp).clip(CircleShape)
-                                    .background(Brush.radialGradient(listOf(Color(0xFFE7BC85), Color(0xFFB07C44)))),
+                                modifier = Modifier.size(72.dp).clip(CircleShape)
+                                    .border(3.dp, Color(0xFF8A5F32), CircleShape)
+                                    .background(Brush.radialGradient(listOf(Color(0xFFD9A96B), Color(0xFF9A6B38)))),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    when (captureMode) {
-                                        "video" -> if (videoRecording) AppIcons.Stop else AppIcons.Video
-                                        "bulb" -> AppIcons.CameraIris
-                                        else -> AppIcons.PhotoCamera
-                                    },
-                                    contentDescription = when (captureMode) {
-                                        "video" -> "录像"
-                                        "bulb" -> "B 门"
-                                        else -> "拍照"
-                                    },
-                                    tint = if (shutterDanger) Color(0xFF4E4C47) else colors.brandDark1,
-                                    modifier = Modifier.size(28.dp),
-                                )
+                                Box(
+                                    modifier = Modifier.size(48.dp).clip(CircleShape)
+                                        .background(Brush.radialGradient(listOf(Color(0xFFE7BC85), Color(0xFFB07C44)))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        when (captureMode) {
+                                            "video" -> if (videoRecording) AppIcons.Stop else AppIcons.Video
+                                            "bulb" -> AppIcons.CameraIris
+                                            else -> AppIcons.PhotoCamera
+                                        },
+                                        contentDescription = when (captureMode) {
+                                            "video" -> "录像"
+                                            "bulb" -> "B 门"
+                                            else -> "拍照"
+                                        },
+                                        tint = if (shutterDanger) Color(0xFF4E4C47) else colors.brandDark1,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
                             }
                         }
+                        // 快门右侧：旋转预览 0°→90°→180°→270° 循环
+                        GlassIconButton(
+                            AppIcons.Refresh, "旋转预览", backdrop,
+                            onClick = {
+                                hapticTap()
+                                previewRotation = (previewRotation + 90) % 360
+                                UiPrefs.monitorRotation = previewRotation
+                            },
+                            tint = if (previewRotation != 0) activeTint else Color.White,
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     // 快门状态文字也装进 LCD 小窗
@@ -2035,8 +2209,31 @@ fun MonitorScreen(nav: AppNav) {
             ) {
                 GlassIconButton(AppIcons.ArrowLeft, "返回", backdrop, onClick = { nav.pop() })
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    // 横屏去掉铭牌文字，给画面让位
-                    if (!landscape) {
+                    if (portraitPreview) {
+                        // 竖屏预览：传输面板移到顶栏，与返回按钮同高的悬浮小胶囊
+                        com.filmlens.nicolink.ui.shared.liquid.LiquidPanel(
+                            backdrop = backdrop,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.height(40.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
+                                Text(
+                                    compactText, color = Color(0xFFE8DCC0), fontSize = 10.sp,
+                                    fontFamily = FontFamily.Serif, maxLines = 1,
+                                )
+                                if (compactProgress != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "${(compactProgress * 100).toInt()}%", color = Color(0xFF9BFF8A),
+                                        fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (!landscape) {
                         Text(
                             "NICO LINK · MONITOR", fontSize = 10.sp,
                             color = colors.brandLight1, letterSpacing = 2.sp, fontWeight = FontWeight.Medium,
@@ -2068,7 +2265,7 @@ fun MonitorScreen(nav: AppNav) {
                         ) {
                             val h = minOf(maxHeight, maxWidth / frameAspect)
                             val w = h * frameAspect
-                            viewfinderPanel(Modifier.size(w, h))
+                            viewfinderPanel(Modifier.size(w, h), aiButtonBackdrop, previewRotation)
                         }
                         Spacer(Modifier.height(8.dp))
                         paramPanel(true)
@@ -2078,14 +2275,22 @@ fun MonitorScreen(nav: AppNav) {
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                    transferPanel()
+                    // 竖屏预览模式下底部传输面板撤掉，状态改到顶栏悬浮胶囊
+                    if (portraitPreview) Spacer(Modifier.height(56.dp)) else transferPanel()
                     Spacer(Modifier.height(8.dp))
-                    viewfinderPanel(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                    viewfinderPanel(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        aiButtonBackdrop,
+                        previewRotation,
+                    )
                     Spacer(Modifier.height(8.dp))
-                    statusPanel()
-                    Spacer(Modifier.height(8.dp))
+                    // 旋转模式状态信息已进取景框 HUD，独立状态面板撤掉
+                    if (!portraitPreview) {
+                        statusPanel()
+                        Spacer(Modifier.height(8.dp))
+                    }
                     paramPanel(false)
-                    Spacer(Modifier.height(58.dp))
+                    Spacer(Modifier.height(if (portraitPreview) 76.dp else 58.dp))
                 }
             }
         },
@@ -2141,6 +2346,13 @@ fun MonitorScreen(nav: AppNav) {
                         shutterControl(backdrop)
                     }
                 }
+                // AI 剧本弹窗（横屏右侧 / 竖屏底部；面板在 overlay 之上）
+                AiScriptSheet(
+                    state = aiScript,
+                    frameProvider = { frame },
+                    modifier = Modifier,
+                    rotationProvider = { previewRotation },
+                )
                 // 定时/间隔选项：悬浮面板（与删除二次确认同款 LiquidPanel），锚在功能行上方
                 AnimatedVisibility(
                     visible = showTimerPicker || showIntervalPicker,

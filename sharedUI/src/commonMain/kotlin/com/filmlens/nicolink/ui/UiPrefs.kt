@@ -21,6 +21,11 @@ object UiPrefs {
     private const val KEY_LAZYFILM_PRESET = "lazyfilm_preset_id"
     /** 主页分组格式筛选（前缀 + tab scope + 分组 key）：位掩码 1=JPG(含MP4)，2=RAW(含MOV) */
     private const val KEY_FORMAT_FILTER = "photo_format_filter"
+    /** 监看页本地开关（与相机无关，跨会话记住上次状态） */
+    private const val KEY_MONITOR_ROTATE = "monitor_rotate"
+    private const val KEY_MONITOR_GRID = "monitor_grid"
+    private const val KEY_MONITOR_LEVEL = "monitor_level"
+    private const val KEY_MONITOR_TIMER = "monitor_timer"
     private var context: Context? = null
 
     fun init(context: Context) {
@@ -170,4 +175,40 @@ object UiPrefs {
         context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             ?.edit()?.putInt("${KEY_FORMAT_FILTER}_${scope}_${groupKey}", mask)?.apply()
     }
+
+    /** 旋转预览角度：0 / 90 / 180 / 270，每次点击顺时针 90° 循环 */
+    var monitorRotation: Int
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getInt(KEY_MONITOR_ROTATE, 0) ?: 0
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putInt(KEY_MONITOR_ROTATE, value)?.apply()
+        }
+
+    /** 取景器网格模式：0=关 1=九宫格 2=黄金 */
+    var monitorGrid: Int
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getInt(KEY_MONITOR_GRID, 0) ?: 0
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putInt(KEY_MONITOR_GRID, value)?.apply()
+        }
+
+    /** 电子水平仪开关 */
+    var monitorLevel: Boolean
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_MONITOR_LEVEL, false) ?: false
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean(KEY_MONITOR_LEVEL, value)?.apply()
+        }
+
+    /** 定时拍摄秒数（0=关闭） */
+    var monitorTimer: Int
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getInt(KEY_MONITOR_TIMER, 0) ?: 0
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putInt(KEY_MONITOR_TIMER, value)?.apply()
+        }
 }

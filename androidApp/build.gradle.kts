@@ -31,8 +31,8 @@ android {
         applicationId = "com.filmlens.nicolink"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
         // 只保留 arm64-v8a：显影引擎 .so 仅有 arm64，减小包体、避免装入不兼容 ABI
         ndk { abiFilters += listOf("arm64-v8a") }
         // 桌面图标名称：正式版 NicoLink，Canary 版由 debug buildType 覆盖

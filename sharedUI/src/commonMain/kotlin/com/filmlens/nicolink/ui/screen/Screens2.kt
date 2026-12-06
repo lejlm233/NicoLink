@@ -132,6 +132,8 @@ import com.filmlens.nicolink.film.ParamTab
 import com.filmlens.nicolink.film.defaultWire
 import com.filmlens.nicolink.film.isAdvanced
 import com.filmlens.nicolink.ui.AppNav
+import com.filmlens.nicolink.ui.DevelopAiSheet
+import com.filmlens.nicolink.ui.rememberDevelopAiState
 import com.filmlens.nicolink.ui.DevelopSnapshot
 import com.filmlens.nicolink.ui.LocalAnimatedVisibilityScope
 import com.filmlens.nicolink.ui.LocalSharedTransitionScope
@@ -1036,6 +1038,23 @@ fun DevelopScreen(nav: AppNav) {
     // 是否真的动过参数：只有实际编辑才落盘参数/缩略图，避免「只进不改」也把默认胶片种进该照片
     var hasEdited by remember { mutableStateOf(false) }
     val markEdited: () -> Unit = { showOriginalImage = false; hasEdited = true }
+    // AI 显影推荐：按钮在配置面板上方右侧；点后隐藏所有组件，应用完恢复
+    val developAi = rememberDevelopAiState()
+    val applyDevelopAi: (com.filmlens.nicolink.ai.DevelopRecommendSkill.DevelopPick) -> Unit = { pick ->
+        // 引擎要求：先有合法胶片+相纸，参数才有意义。顺序固定：胶片 → 推荐相纸联动 → 模型指定相纸 → 参数
+        if (pick.film.isNotBlank()) {
+            filmId = pick.film
+            // 与手动点卡片一致：按胶片声明的 targetPrint 切相纸（必须在目录内）
+            val targetPrint = films.firstOrNull { it.id == pick.film }?.targetPrint.orEmpty()
+            if (pick.paper.isBlank() && targetPrint.isNotEmpty() && papers.any { it.id == targetPrint }) {
+                paperId = targetPrint
+            }
+        }
+        if (pick.paper.isNotBlank()) paperId = pick.paper
+        pick.values.forEach { (k, v) -> wireState[k] = v }
+        if (pick.film.isNotBlank() || pick.paper.isNotBlank() || pick.values.isNotEmpty()) markEdited()
+        chromeVisible = true
+    }
     // 返回拦截中：正在强制最终渲染+落盘。此时普通渲染的回写应让位，避免低清图覆盖最终缩略图
     var backFlushing by remember { mutableStateOf(false) }
 
@@ -1063,6 +1082,8 @@ fun DevelopScreen(nav: AppNav) {
     // 预览图 intrinsic 尺寸（onSuccess 拿到），用于把裁切框对齐到 Fit 显示矩形
     var imgIntrinsic by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var boxSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // AI 推荐按钮定位用：参数面板实测高度（px），不同 tab 高度不同，避免按钮被面板遮挡
+    var panelHeightPx by remember { mutableIntStateOf(0) }
     // 横屏：面板展开时图片偏左；点图隐藏面板后平滑回到中间
     val imageShift by animateFloatAsState(
         targetValue = if (landscape && chromeVisible) -(boxSize?.first ?: 0) * 0.16f else 0f,
@@ -1599,6 +1620,31 @@ fun DevelopScreen(nav: AppNav) {
         },
         // 玻璃控件全在 overlay 兄弟浮层，折射 content 图片，无递归环
         overlay = { backdrop ->
+            // AI 显影推荐弹窗（浮在所有面板之上）
+            com.filmlens.nicolink.ui.DevelopAiSheet(
+                state = developAi,
+                onApply = applyDevelopAi,
+                onDismiss = { chromeVisible = true },
+            )
+            // AI 推荐按钮：配置面板上方右侧（点后隐藏所有组件）
+            if (chromeVisible && !developAi.open) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .padding(end = 12.dp, bottom = with(LocalDensity.current) { panelHeightPx.toDp() } + 8.dp),
+                    contentAlignment = Alignment.BottomEnd,
+                ) {
+                    com.filmlens.nicolink.ui.DevelopAiButton(
+                        state = developAi,
+                        backdrop = backdrop,
+                        photoUri = nav.selectedPhoto?.uri,
+                        films = films.map { it.id to it.name },
+                        papers = papers.map { it.id to it.name },
+                        wireSnapshot = { wireState.toMap() },
+                        onLaunch = { chromeVisible = false },
+                        scope = scope,
+                    )
+                }
+            }
             AnimatedVisibility(
                 visible = chromeVisible,
                 // 横屏：面板从右往左弹出；竖屏保持底部上滑
@@ -1619,7 +1665,8 @@ fun DevelopScreen(nav: AppNav) {
                         LiquidMorphPanel(
                             backdrop = backdrop,
                             contentKey = if (tab == 2) "optics_$subTab" else "tab_$tab",
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                                .onSizeChanged { panelHeightPx = it.height },
                             shape = RoundedCornerShape(20.dp)
                         ) {
                             // 限高 320dp，超出内部滚动（面板内容多时不撑满屏幕）
@@ -1711,7 +1758,8 @@ fun DevelopScreen(nav: AppNav) {
                     }
                 }
             } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                // 面板 Column（含 tab bar）——测整体高度供 AI 按钮定位
+                Column(modifier = Modifier.fillMaxWidth().onSizeChanged { panelHeightPx = it.height }) {
                         // 面板：LiquidMorphPanel 高度随内容弹簧动画（对齐 lazyfilm）
                         LiquidMorphPanel(
                             backdrop = backdrop,
@@ -3029,6 +3077,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(8.dp))
+                // ── AI 助手（自带 Key）：拍摄引导剧本 + AI 显影推荐 ──
+                com.filmlens.nicolink.ui.AiSettingsSection()
 
                 // ── 自动传 LazyFilm（跨应用：拍照入队，不跳转，LazyFilm 启动时来取并套其设置里的预设）──
                 SectionTitle("懒胶片联动")
