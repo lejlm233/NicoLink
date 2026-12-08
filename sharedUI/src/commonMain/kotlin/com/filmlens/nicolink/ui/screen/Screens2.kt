@@ -111,6 +111,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.filmlens.nicolink.data.PhotoRepository
+import com.filmlens.nicolink.data.RawFormatProbe
 import com.filmlens.nicolink.data.cloud.AccountRepository
 import com.filmlens.nicolink.data.cloud.HeatmapManager
 import com.filmlens.nicolink.film.FilmParams
@@ -1020,11 +1021,25 @@ fun DevelopScreen(nav: AppNav) {
         label = "developImageScale"
     )
 
+    // JPEG 压缩 NEF（尼康新机型）在显影引擎里会偏暗：按文件压缩标记自动开平衡测光补偿，
+    // 不用机型白名单——读 TIFF IFD0 Compression tag 即可（新机型/新固件都覆盖）
+    val compressedRaw = remember(photoUri, photoName) {
+        val file = when {
+            photoUri?.scheme == "file" -> photoUri.path?.let { java.io.File(it) }
+            photoName != null -> java.io.File(PhotoRepository.appPictureDir(context), photoName!!)
+            else -> null
+        }
+        file?.let { RawFormatProbe.isJpegCompressedRaw(it) } ?: false
+    }
+
     // wire 参数状态（数据驱动，键=wire 名）：先铺默认值保证键齐全，再用已保存的编辑状态覆盖
     val wireState = remember {
         mutableStateMapOf<String, Any>().apply {
             putAll(defaultWire())
             if (savedEdit != null) putAll(savedEdit.wire)
+            if (compressedRaw && (this["auto_exposure_method"] as? String).isNullOrBlank()) {
+                put("auto_exposure_method", "balanced")
+            }
         }
     }
     var rendered by remember { mutableStateOf<ByteArray?>(null) }

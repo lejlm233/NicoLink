@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import app.spektralab.engine.SpektraLabEngine
+import com.filmlens.nicolink.data.RawFormatProbe
 import com.filmlens.nicolink.film.ColorWheelState
 import com.filmlens.nicolink.film.CurvePoint
 import com.filmlens.nicolink.film.FilmParams
@@ -537,6 +538,10 @@ object FilmEngine {
         try {
             val raw = isRaw(context, photoUri)
             DiagLog.mark("render: isRaw=$raw")
+            if (raw && photoUri.scheme == "file" && photoUri.path != null) {
+                val c = RawFormatProbe.compression(File(photoUri.path!!))
+                DiagLog.mark("render: raw TIFF compression=$c (6=JPEG压缩NEF，需测光补偿)")
+            }
             val json = paramsJson(filmId, paperId, params, raw, imprintText(context, photoUri), imprintDataText(context, photoUri))
             applyViewAdjust(params) // 光学调色层：setViewAdjust/setViewCurves（渲染后处理）
 
