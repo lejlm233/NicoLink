@@ -26,6 +26,8 @@ object UiPrefs {
     private const val KEY_MONITOR_GRID = "monitor_grid"
     private const val KEY_MONITOR_LEVEL = "monitor_level"
     private const val KEY_MONITOR_TIMER = "monitor_timer"
+    /** 相机下载后自动把原图保存到公共相册（Pictures/NicoLink），默认关闭 */
+    private const val KEY_AUTO_SAVE_GALLERY = "auto_save_gallery"
     private var context: Context? = null
 
     fun init(context: Context) {
@@ -201,6 +203,15 @@ object UiPrefs {
         set(value) {
             context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 ?.edit()?.putBoolean(KEY_MONITOR_LEVEL, value)?.apply()
+        }
+
+    /** 自动保存原图到手机相册（Pictures/NicoLink），默认关闭；只影响开关打开后新下载的照片 */
+    var autoSaveGallery: Boolean
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_AUTO_SAVE_GALLERY, false) ?: false
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean(KEY_AUTO_SAVE_GALLERY, value)?.apply()
         }
 
     /** 定时拍摄秒数（0=关闭） */

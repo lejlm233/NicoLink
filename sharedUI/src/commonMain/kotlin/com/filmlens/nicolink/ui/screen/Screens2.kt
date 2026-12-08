@@ -2922,6 +2922,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SectionTitle("相机连接")
                 var autoConnect by remember { mutableStateOf(UiPrefs.autoConnectCamera) }
+                var autoSaveGallery by remember { mutableStateOf(UiPrefs.autoSaveGallery) }
                 var keepAlive by remember { mutableStateOf(UiPrefs.keepAliveEnabled) }
                 val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
                 val readBatteryIgnored = {
@@ -2956,6 +2957,19 @@ fun SettingsScreen(
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { autoConnect },
                             onSelect = { autoConnect = it; UiPrefs.autoConnectCamera = it },
+                            backdrop = toggleBackdrop,
+                        )
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = colors.bgDivider)
+                    // 自动保存原图到手机相册（不显影、不编辑，只影响开关打开后新下载的照片）
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动保存本地", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("下载的照片原图自动存入相册 Pictures/NicoLink，不应用显影", color = colors.textTertiary, fontSize = 11.sp)
+                        }
+                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
+                            selected = { autoSaveGallery },
+                            onSelect = { autoSaveGallery = it; UiPrefs.autoSaveGallery = it },
                             backdrop = toggleBackdrop,
                         )
                     }

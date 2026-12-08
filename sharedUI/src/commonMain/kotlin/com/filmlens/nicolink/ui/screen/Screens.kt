@@ -221,6 +221,9 @@ fun HomeScreen(
     else filterMonthGrid(fullMonthGrid) { localFormatMask(it) }
     val visibleCount = if (selectedLocal.isNotEmpty()) photos.size else
         photos.count { localFormatMask(monthGroupKey(it)) and it.formatBucket != 0 }
+    // 预览左右滑只在当前筛选结果里，不跳到被 JPG/RAW 筛掉的照片
+    val visiblePhotoList = monthGrid.entries.filterIsInstance<com.filmlens.nicolink.data.MonthGridEntry.Photo>()
+        .map { it.photo }
     // 时间轴与照片流共享滚动状态（提升到 AppNav 持久持有，进详情返回后不丢失滚动位置）
     val gridState = nav.homeGridState
     // 照片流是否已滚动（滚动时在顶部盖渐变遮罩，保证左上角顶栏文字在浅色照片上可读）
@@ -448,7 +451,7 @@ fun HomeScreen(
                                 }
                                 is MonthGridEntry.Photo -> PhotoTile(
                                     photo = entry.photo,
-                                    onClick = { nav.openPhoto(entry.photo, photos) },
+                                    onClick = { nav.openPhoto(entry.photo, visiblePhotoList) },
                                     thumbVersion = nav.photosVersion,
                                     onLongClick = { enterLocalSelection(entry.photo.displayName) },
                                     selectMode = selectedLocal.isNotEmpty(),

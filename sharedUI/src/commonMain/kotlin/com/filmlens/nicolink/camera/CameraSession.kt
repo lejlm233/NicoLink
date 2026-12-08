@@ -309,6 +309,8 @@ object CameraSession {
     /** 相机照片大图浮层（由主页最外层渲染，避免被顶栏/底部玻璃按钮盖住） */
     var cameraPreview by mutableStateOf<CameraObject?>(null)
         private set
+    /** 相机 Tab 当前筛选后的照片，供大图预览左右切换使用（不越过 JPG/RAW 筛选） */
+    var previewObjects by mutableStateOf<List<CameraObject>>(emptyList())
 
     fun openCameraPreview(obj: CameraObject) {
         // 清掉上一张照片残留的终态 transfer（finished/error），否则预览任何一张
@@ -1000,6 +1002,55 @@ object CameraSession {
         scope.launch { downloadInternal(cam, obj) }
     }
 
+    /** 相机预览「加载原图」进度（0..1，null=未在加载） */
+    var previewOriginalProgress by mutableStateOf<Float?>(null)
+        private set
+
+    /**
+     * 加载原图到 App 私有 cache/originals，供大图预览直接显示清晰原图。
+     * 7 天内已缓存则直接复用；否则走相机下载互斥通道拉一份原文件，不进相册、不触发显影/自动保存。
+     */
+    suspend fun loadOriginalForPreview(obj: CameraObject): java.io.File? = withContext(Dispatchers.IO) {
+        val cam = camera ?: return@withContext null
+        val ctx = appContext ?: return@withContext null
+        val key = state.serial.ifBlank { state.host }
+        CameraOriginalCache.cleanup(ctx)
+        CameraOriginalCache.cached(ctx, key, obj.filename)?.let { return@withContext it }
+        // 本机已有原图（自动显影 / 已下载 / 已自动保存）则直接用，不用再从相机传一遍
+        CameraMedia.localOriginal(ctx, obj.filename)?.let { return@withContext it }
+        val target = CameraOriginalCache.fileFor(ctx, key, obj.filename)
+        target.parentFile?.mkdirs()
+        val tmp = java.io.File(target.absolutePath + ".part")
+        try {
+            previewOriginalProgress = 0f
+            tmp.outputStream().use { out ->
+                downloadMutex.withLock {
+                    cam.download(
+                        obj,
+                        sink = DataSink { buffer, offset, length -> out.write(buffer, offset, length) },
+                        onProgress = { done, total ->
+                            previewOriginalProgress = if (total > 0) done.toFloat() / total else 0f
+                        },
+                    )
+                }
+            }
+            if (tmp.renameTo(target)) {
+                target.setLastModified(System.currentTimeMillis())
+                previewOriginalProgress = null
+                target
+            } else null
+        } catch (e: CancellationException) {
+            runCatching { tmp.delete() }
+            previewOriginalProgress = null
+            throw e
+        } catch (e: Exception) {
+            log("加载原图失败：${e.message}")
+            runCatching { tmp.delete() }
+            previewOriginalProgress = null
+            null
+        }
+    }
+
     /** 删除相机内照片：结果通过回调返回（成功/失败描述），成功后刷新列表 */
     fun deletePhoto(obj: CameraObject, onResult: (Boolean, String) -> Unit) {
         val cam = camera ?: run { onResult(false, "相机未连接"); return }
@@ -1072,6 +1123,21 @@ object CameraSession {
                 downloadingHandles.remove(obj.handle)
             }
         }
+        if (savedPath != null) {
+            // 自动保存原图到公共相册：只影响开关打开后新下载的照片，不套显影、不生成编辑图。
+            // camera 包不依赖 ui 包，与 connect_mode 一样直接读 UiPrefs 所在的 SharedPreferences。
+            val context = appContext
+            val autoSave = context?.getSharedPreferences("nicolink_ui", Context.MODE_PRIVATE)
+                ?.getBoolean("auto_save_gallery", false) == true
+            if (context != null && autoSave) {
+                scope.launch(Dispatchers.IO) {
+                    val dest = CameraMedia.saveToGallery(context, java.io.File(savedPath), obj.filename, obj.mimeType)
+                    withContext(Dispatchers.Main) {
+                        log(if (dest != null) "已自动保存原图到相册：$dest" else "自动保存原图到相册失败：${obj.filename}")
+                    }
+                }
+            }
+        }
         if (savedPath != null && !obj.isVideo) {
             autoDevelopHook?.invoke(savedPath, obj.filename)
             // 自动传 LazyFilm：只入队，不跳转（连拍零打断）；开关在 App 层注册处判断
@@ -1105,6 +1171,25 @@ object CameraSession {
             log("创建相册条目失败：${e.message}")
             transfer = TransferProgress(obj.filename, 0, obj.size, finished = true, error = e.message)
             return null
+        }
+        // 预览时已把原图拉到临时目录 → 直接复制，免去再走一遍相机传输
+        val cacheKey = state.serial.ifBlank { state.host }
+        val cachedOriginal = CameraOriginalCache.cached(context, cacheKey, obj.filename)
+        if (cachedOriginal != null) {
+            try {
+                cachedOriginal.inputStream().use { src -> pending.openOutput().use { out -> src.copyTo(out) } }
+                pending.commit()
+                transfer = TransferProgress(obj.filename, obj.size, obj.size, finished = true)
+                downloadedTick++
+                onPhotoDownloaded?.invoke()
+                if (state.serial.isNotBlank()) CameraStore.markDownloaded(context, state.serial, obj.handle)
+                downloadSet = downloadSet + obj.handle
+                log("已从临时原图复制到本机（免传输）：${pending.displayPath}")
+                return pending.displayPath
+            } catch (e: Exception) {
+                pending.abort()
+                log("临时原图复制失败，改走相机下载：${e.message}")
+            }
         }
         try {
             pending.openOutput().use { out ->

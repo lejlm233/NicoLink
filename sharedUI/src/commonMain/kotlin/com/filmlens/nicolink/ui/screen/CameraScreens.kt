@@ -73,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,12 +101,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 import com.filmlens.nicolink.camera.CameraModelArt
 import com.filmlens.nicolink.camera.CameraObject
+import com.filmlens.nicolink.camera.CameraMedia
 import com.filmlens.nicolink.camera.CameraSession
 import com.filmlens.nicolink.camera.ExposureInfo
 import com.filmlens.nicolink.camera.HistogramData
@@ -114,6 +117,7 @@ import com.filmlens.nicolink.camera.TransferProgress
 import com.filmlens.nicolink.ui.AppNav
 import com.filmlens.nicolink.ui.Route
 import com.filmlens.nicolink.ui.UiPrefs
+import com.filmlens.nicolink.data.ExifAwareImage
 import com.filmlens.nicolink.ui.shared.EmptyHint
 import com.filmlens.nicolink.ui.shared.FormatFilterChips
 import com.filmlens.nicolink.ui.shared.GroupSelectCheckBox
@@ -139,7 +143,9 @@ import com.filmlens.nicolink.ui.theme.vibrateTap
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import net.engawapg.lib.zoomable.ExperimentalZoomableApi
 import net.engawapg.lib.zoomable.rememberZoomState
+import net.engawapg.lib.zoomable.toggleScale
 import net.engawapg.lib.zoomable.zoomable
 
 // ───────────────────────── 主页「相机」Tab ─────────────────────────
@@ -285,6 +291,9 @@ fun CameraTabContent(
         objects.count { formatMask(cameraDayKey(it.captureDate)) and it.formatBucket != 0 }
     val fullDayEntries = buildCameraDayGrid(objects)
     val dayEntries = if (selectMode) fullDayEntries else filterCameraDayGrid(fullDayEntries) { formatMask(it) }
+    // 大图预览只在当前筛选结果里左右切换，不越过被 JPG/RAW 筛掉的照片
+    val visibleObjects = dayEntries.filterIsInstance<CameraGridEntry.Photo>().map { it.obj }
+    LaunchedEffect(visibleObjects) { CameraSession.previewObjects = visibleObjects }
 
     LaunchedEffect(state.connected) {
         if (state.connected) CameraSession.refreshObjects()
@@ -623,11 +632,20 @@ private fun CameraPhotoTile(
  * 单击切换工具栏）。zoomable 消费掉手势，杜绝点击穿透到下层照片列表的 bug。
  * 下载按钮内嵌填充式进度条；已下载点击弹二次确认后重新下载（样式对齐显影删除确认）。
  */
+/** 按 EXIF 方向物理旋转原图：RAW 走 TIFF 头解析（ExifInterface 读不到 NEF 的 orientation） */
+private suspend fun decodeCameraOriginal(file: java.io.File): androidx.compose.ui.graphics.ImageBitmap? =
+    ExifAwareImage.decodeFileWithExif(file, 2048)?.asImageBitmap()
+
+@OptIn(ExperimentalZoomableApi::class)
 @Composable
 fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
     val colors = LocalLazyFilmColors.current
     val landscape = isLandscape()
-    val objects = CameraSession.objects.ifEmpty { listOf(initialObj) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var originalBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var loadingOriginal by remember { mutableStateOf(false) }
+    val objects = CameraSession.previewObjects.ifEmpty { CameraSession.objects }.ifEmpty { listOf(initialObj) }
     val initialIndex = objects.indexOfFirst { it.handle == initialObj.handle }.coerceAtLeast(0)
     var chromeVisible by remember { mutableStateOf(true) }
     var showRedownload by remember { mutableStateOf(false) }
@@ -635,6 +653,18 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
     var deleteToast by remember { mutableStateOf<String?>(null) }
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { objects.size })
     val current = objects.getOrNull(pagerState.currentPage) ?: initialObj
+
+    // 打开预览即清理 7 天前的临时原图；当前图若已有有效缓存直接显示原图
+    LaunchedEffect(Unit) { com.filmlens.nicolink.camera.CameraOriginalCache.cleanup(context) }
+    LaunchedEffect(current.handle) {
+        originalBitmap = null
+        val key = CameraSession.state.serial.ifBlank { CameraSession.state.host }
+        val cached = com.filmlens.nicolink.camera.CameraOriginalCache.cached(context, key, current.filename)
+            ?: CameraMedia.localOriginal(context, current.filename)
+        if (cached != null) {
+            originalBitmap = decodeCameraOriginal(cached)
+        }
+    }
 
     // 翻页时预取当前页与相邻页缩略图
     LaunchedEffect(pagerState.currentPage) {
@@ -672,23 +702,41 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
             key(obj.handle) {
                 val zoomState = rememberZoomState()
                 val thumb = CameraSession.thumbs[obj.handle]
+                val full = if (obj.handle == current.handle) originalBitmap else null
                 Box(
                     modifier = Modifier.fillMaxSize().zoomable(
                         zoomState = zoomState,
-                        // 单击切换工具栏显隐；双击缩放由 zoomable 默认逻辑处理（消费掉，不再穿透）
+                        // 单击切换工具栏显隐
                         onTap = { chromeVisible = !chromeVisible },
+                        // 双击放大并自动加载原图（本机已有则直接用，否则拉到临时目录），按 EXIF 转正显示
+                        onDoubleTap = { centroid ->
+                            zoomState.toggleScale(2f, centroid)
+                            if (obj.handle == current.handle && originalBitmap == null && !loadingOriginal) {
+                                loadingOriginal = true
+                                scope.launch {
+                                    val file = CameraSession.loadOriginalForPreview(current)
+                                    if (file != null) originalBitmap = decodeCameraOriginal(file)
+                                    loadingOriginal = false
+                                }
+                            }
+                        },
                     ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (thumb != null) {
-                        Image(
+                    when {
+                        full != null -> Image(
+                            bitmap = full,
+                            contentDescription = obj.filename,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        thumb != null -> Image(
                             bitmap = thumb,
                             contentDescription = obj.filename,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        Text("缩略图加载中…", color = colors.textTertiary, fontSize = 13.sp)
+                        else -> Text("缩略图加载中…", color = colors.textTertiary, fontSize = 13.sp)
                     }
                 }
             }
@@ -720,6 +768,12 @@ fun CameraPhotoOverlay(initialObj: CameraObject, onClose: () -> Unit) {
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 11.sp
                     )
+                    if (loadingOriginal) {
+                        Text(
+                            "加载原图 ${((CameraSession.previewOriginalProgress ?: 0f) * 100).toInt()}%",
+                            color = colors.brandLight1, fontSize = 11.sp,
+                        )
+                    }
                 }
                 // 横屏时右侧操作栏会盖住右上角，隐藏图片序号
                 if (!landscape) {

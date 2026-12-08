@@ -91,6 +91,31 @@ object ExifAwareImage {
         rotate(rawBitmap, orientation)
     }
 
+    /** 解码本机/临时原图并按 EXIF 转正（RAW 走 TIFF 头解析，不用 ExifInterface） */
+    suspend fun decodeFileWithExif(file: java.io.File, maxDimension: Int = 2048): Bitmap? = withContext(Dispatchers.IO) {
+        if (!file.isFile) return@withContext null
+        val isRaw = RAW_EXTS.any { file.name.lowercase().endsWith(it) }
+        val raw = runCatching {
+            if (isRaw) {
+                BitmapFactory.decodeFile(file.absolutePath)
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                val sample = if (maxSide > maxDimension && maxDimension > 0) maxOf(1, maxSide / maxDimension) else 1
+                BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        }.getOrNull() ?: return@withContext null
+        val orientation = if (isRaw) {
+            readRawOrientation(file)
+        } else {
+            runCatching {
+                ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        }
+        rotate(raw, orientation)
+    }
+
     /**
      * 直接从 NEF(DNG/TIFF) 文件头读 IFD0 的 Orientation(tag 0x0112)。
      * Android ExifInterface 对尼康 NEF 读不到该值（实测返回 0=UNDEFINED），必须自己解析 TIFF 头。
