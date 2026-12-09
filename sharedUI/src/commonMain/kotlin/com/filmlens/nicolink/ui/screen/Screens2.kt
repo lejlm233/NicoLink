@@ -2867,6 +2867,8 @@ fun SettingsScreen(
     val colors = LocalLazyFilmColors.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    // 自动传输总开关：关闭时下面三个子开关置灰且不生效
+    var autoTransfer by remember { mutableStateOf(UiPrefs.autoTransferEnabled) }
     // 自动显影相关状态提到顶层，供 content 与 overlay（悬浮预设面板）共享
     val savedPresets = remember { com.filmlens.nicolink.film.FilmPresets.load(context) }
     var autoDev by remember { mutableStateOf(UiPrefs.autoDevelopEnabled) }
@@ -2939,7 +2941,6 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SectionTitle("相机连接")
                 var autoConnect by remember { mutableStateOf(UiPrefs.autoConnectCamera) }
-                var autoSaveGallery by remember { mutableStateOf(UiPrefs.autoSaveGallery) }
                 var keepAlive by remember { mutableStateOf(UiPrefs.keepAliveEnabled) }
                 val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
                 val readBatteryIgnored = {
@@ -2974,19 +2975,6 @@ fun SettingsScreen(
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { autoConnect },
                             onSelect = { autoConnect = it; UiPrefs.autoConnectCamera = it },
-                            backdrop = toggleBackdrop,
-                        )
-                    }
-                    androidx.compose.material3.HorizontalDivider(color = colors.bgDivider)
-                    // 自动保存原图到手机相册（不显影、不编辑，只影响开关打开后新下载的照片）
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("自动保存本地", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("下载的照片原图自动存入相册 Pictures/NicoLink，不应用显影", color = colors.textTertiary, fontSize = 11.sp)
-                        }
-                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
-                            selected = { autoSaveGallery },
-                            onSelect = { autoSaveGallery = it; UiPrefs.autoSaveGallery = it },
                             backdrop = toggleBackdrop,
                         )
                     }
@@ -3054,18 +3042,55 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                // ── 自动显影（相机自动上传的照片自动应用预设）──
-                SectionTitle("自动显影")
+                // ── 自动传输：总开关 + 三个后处理子开关（三者都依赖先把照片拉到本机）──
+                SectionTitle("自动传输")
+                var autoSaveGallery by remember { mutableStateOf(UiPrefs.autoSaveGallery) }
+                val subAlpha = if (autoTransfer) 1f else 0.4f
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(12.dp)).background(colors.bgSurface)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     // 总开关
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("开启自动显影", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("新上传的照片自动应用选定预设", color = colors.textTertiary, fontSize = 11.sp)
+                            Text("自动传输", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("相机新照片自动传到本机；关闭后下方选项不生效", color = colors.textTertiary, fontSize = 11.sp)
+                        }
+                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
+                            selected = { autoTransfer },
+                            onSelect = { on -> autoTransfer = on; UiPrefs.autoTransferEnabled = on },
+                            backdrop = toggleBackdrop,
+                        )
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = colors.bgDivider)
+                    // 子开关 1：自动保存本地相册
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            .graphicsLayer { alpha = subAlpha },
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动保存本地相册", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("原图存入 Pictures/NicoLink", color = colors.textTertiary, fontSize = 11.sp)
+                        }
+                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
+                            selected = { autoSaveGallery },
+                            onSelect = { on -> autoSaveGallery = on; UiPrefs.autoSaveGallery = on },
+                            backdrop = toggleBackdrop,
+                            enabled = autoTransfer,
+                        )
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = colors.bgDivider)
+                    // 子开关 2：自动显影
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            .graphicsLayer { alpha = subAlpha },
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动显影", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("传到本机后自动应用选定预设", color = colors.textTertiary, fontSize = 11.sp)
                         }
                         com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
                             selected = { autoDev },
@@ -3079,14 +3104,15 @@ fun SettingsScreen(
                                 }
                             },
                             backdrop = toggleBackdrop,
+                            enabled = autoTransfer,
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    // 应用预设：点击弹出预设选择面板（置灰不可选当开关关闭时）
-                    val rowAlpha = if (autoDev) 1f else 0.4f
+                    // 自动显影子项：预设与照片类型，两层开关都关闭时置灰
+                    val devAlpha = if (autoTransfer && autoDev) 1f else 0.4f
                     Column(
-                        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha }
-                            .then(if (autoDev) Modifier.clickable { showPresetPicker = true } else Modifier)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            .graphicsLayer { alpha = devAlpha }
+                            .then(if (autoTransfer && autoDev) Modifier.clickable { showPresetPicker = true } else Modifier)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.weight(1f)) {
@@ -3096,42 +3122,41 @@ fun SettingsScreen(
                             }
                             Text("›", color = colors.brandLight1, fontSize = 20.sp)
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    // 照片类型 JPG/RAW 多选（开关关闭时置灰不可点）
-                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha }) {
+                        Spacer(Modifier.height(8.dp))
                         Text("照片类型", color = colors.textSecondary, fontSize = 12.sp)
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ChoiceChip("JPG", devJpg) { if (autoDev) { devJpg = !devJpg; UiPrefs.autoDevelopJpg = devJpg } }
-                            ChoiceChip("RAW", devRaw) { if (autoDev) { devRaw = !devRaw; UiPrefs.autoDevelopRaw = devRaw } }
+                            ChoiceChip("JPG", devJpg) {
+                                if (autoTransfer && autoDev) { devJpg = !devJpg; UiPrefs.autoDevelopJpg = devJpg }
+                            }
+                            ChoiceChip("RAW", devRaw) {
+                                if (autoTransfer && autoDev) { devRaw = !devRaw; UiPrefs.autoDevelopRaw = devRaw }
+                            }
                         }
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = colors.bgDivider)
+                    // 子开关 3：拍照自动传懒胶片
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            .graphicsLayer { alpha = subAlpha },
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("拍照自动传懒胶片", color = colors.textPrimary, fontSize = 14.sp)
+                            Text("自动传输一份到懒胶片，需打开懒胶片接收", color = colors.textTertiary, fontSize = 11.sp)
+                        }
+                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
+                            selected = { lazySync },
+                            onSelect = { on -> if (autoTransfer) { lazySync = on; UiPrefs.lazyFilmSyncEnabled = on } },
+                            backdrop = toggleBackdrop,
+                            enabled = autoTransfer,
+                        )
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
                 // ── AI 助手（自带 Key）：拍摄引导剧本 + AI 显影推荐 ──
                 com.filmlens.nicolink.ui.AiSettingsSection()
-
-                // ── 自动传 LazyFilm（跨应用：拍照入队，不跳转，LazyFilm 启动时来取并套其设置里的预设）──
-                SectionTitle("懒胶片联动")
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(colors.bgSurface)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text("拍照自动传懒胶片", color = colors.textPrimary, fontSize = 14.sp)
-                            Text("相机拍完照片后自动传输一份到懒胶片，需打开懒胶片接收", color = colors.textTertiary, fontSize = 11.sp)
-                        }
-                        com.filmlens.nicolink.ui.shared.liquid.LiquidToggle(
-                            selected = { lazySync },
-                            onSelect = { on -> lazySync = on; UiPrefs.lazyFilmSyncEnabled = on },
-                            backdrop = toggleBackdrop,
-                        )
-                    }
-                }
 
                 SectionTitle("关于")
                 // 与「外观 / 相机连接 / 自动显影」同款：单块 bgSurface 圆角面板 + 分隔线行

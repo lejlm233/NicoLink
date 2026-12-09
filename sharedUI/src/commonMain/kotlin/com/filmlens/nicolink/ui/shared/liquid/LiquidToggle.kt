@@ -51,6 +51,8 @@ fun LiquidToggle(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     accentColor: Color? = null,
+    /** false=置灰不可操作（不触发 onSelect） */
+    enabled: Boolean = true,
 ) {
     val isLightTheme = isLiquidGlassLightTheme()  // 跟随 App 主题（非系统暗色），亮色 App+暗色系统时不再误用暗色表面
     val effectiveAccent = accentColor
@@ -76,13 +78,15 @@ fun LiquidToggle(
             pressedScale = 1.5f,
             onDragStarted = {},
             onDragStopped = {
-                if (didDrag) {
-                    fraction = if (targetValue >= 0.5f) 1f else 0f
-                    onSelect(fraction == 1f)
-                    didDrag = false
-                } else {
-                    fraction = if (selected()) 0f else 1f
-                    onSelect(fraction == 1f)
+                if (enabled) {
+                    if (didDrag) {
+                        fraction = if (targetValue >= 0.5f) 1f else 0f
+                        onSelect(fraction == 1f)
+                        didDrag = false
+                    } else {
+                        fraction = if (selected()) 0f else 1f
+                        onSelect(fraction == 1f)
+                    }
                 }
             },
             onDrag = { _, dragAmount ->
@@ -120,10 +124,11 @@ fun LiquidToggle(
             // 整条轨道可点击：thumb 拖动由 dampedDragAnimation.modifier 消费事件（不会重复触发），
             // 点轨道其它区域时这里兜底切换，解决「只挂 thumb 导致部分真机点不动」的历史 bug。
             .clickable(
+                enabled = enabled,
                 interactionSource = null,
                 indication = null,
                 role = Role.Switch,
-            ) { onSelect(!selected()) },
+            ) { if (enabled) onSelect(!selected()) },
         contentAlignment = Alignment.CenterStart
     ) {
         Box(

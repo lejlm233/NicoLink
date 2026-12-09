@@ -27,6 +27,7 @@ object UiPrefs {
     private const val KEY_MONITOR_LEVEL = "monitor_level"
     private const val KEY_MONITOR_TIMER = "monitor_timer"
     /** 相机下载后自动把原图保存到公共相册（Pictures/NicoLink），默认关闭 */
+    private const val KEY_AUTO_TRANSFER = "auto_transfer_enabled"
     private const val KEY_AUTO_SAVE_GALLERY = "auto_save_gallery"
     private var context: Context? = null
 
@@ -203,6 +204,15 @@ object UiPrefs {
         set(value) {
             context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 ?.edit()?.putBoolean(KEY_MONITOR_LEVEL, value)?.apply()
+        }
+
+    /** 自动传输总开关：相机新照片自动拉到本机；关闭时三个子开关都不生效（默认开，保持既有行为） */
+    var autoTransferEnabled: Boolean
+        get() = context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_AUTO_TRANSFER, true) ?: true
+        set(value) {
+            context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean(KEY_AUTO_TRANSFER, value)?.apply()
         }
 
     /** 自动保存原图到手机相册（Pictures/NicoLink），默认关闭；只影响开关打开后新下载的照片 */

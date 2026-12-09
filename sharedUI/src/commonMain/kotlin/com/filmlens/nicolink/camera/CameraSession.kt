@@ -1129,7 +1129,7 @@ object CameraSession {
             val context = appContext
             val autoSave = context?.getSharedPreferences("nicolink_ui", Context.MODE_PRIVATE)
                 ?.getBoolean("auto_save_gallery", false) == true
-            if (context != null && autoSave) {
+            if (context != null && autoSave && autoTransferEnabled()) {
                 scope.launch(Dispatchers.IO) {
                     val dest = CameraMedia.saveToGallery(context, java.io.File(savedPath), obj.filename, obj.mimeType)
                     withContext(Dispatchers.Main) {
@@ -1139,9 +1139,12 @@ object CameraSession {
             }
         }
         if (savedPath != null && !obj.isVideo) {
-            autoDevelopHook?.invoke(savedPath, obj.filename)
-            // 自动传 LazyFilm：只入队，不跳转（连拍零打断）；开关在 App 层注册处判断
-            onPhotoSavedForLazyFilm?.invoke(savedPath, obj.filename)
+            // 三个后续动作都受「自动传输」总开关控制；关闭时只下载到本机，不做其它处理
+            if (autoTransferEnabled()) {
+                autoDevelopHook?.invoke(savedPath, obj.filename)
+                // 自动传 LazyFilm：只入队，不跳转（连拍零打断）；开关在 App 层注册处判断
+                onPhotoSavedForLazyFilm?.invoke(savedPath, obj.filename)
+            }
             // 快门次数：每次连接会话只在「第一张成功下载的照片」解析一次（连接成功时已重置标志）。
             // 尼康机身不通过 PTP 提供快门次数，只能从照片 EXIF MakerNote 解析（只读前 1MB、IO 线程）。
             // 防串相机：拍摄瞬间快照 serial/host，异步严格按 serial 匹配，不引用可变的 state。
@@ -1262,11 +1265,14 @@ object CameraSession {
                     when (ev.code) {
                         EV_NIKON_OBJECT_ADDED -> {
                             val h = ev.params.firstOrNull() ?: 0
+                            // 列表刷新与自动传输无关：总开关关闭时只刷新相机照片列表，不拉文件
+                            if (!autoTransferEnabled()) refreshObjects()
                             if (h > 0) enqueueAutoPull(listOf(h)) else scheduleReconcile()
                         }
                         EV_OBJECT_ADDED, EV_CAPTURE_COMPLETE, EV_NIKON_CAPTURE_COMPLETE -> {
                             // 标准 ObjectAdded 事件带对象句柄时直接拉取，避免依赖对账延迟
                             val h = ev.params.firstOrNull() ?: 0
+                            if (!autoTransferEnabled()) refreshObjects()
                             if (h > 0) enqueueAutoPull(listOf(h)) else scheduleReconcile()
                         }
                         // 相机「上传至计算机」可能发厂商私有事件：任何带对象句柄的事件都尝试对账，
@@ -1311,6 +1317,11 @@ object CameraSession {
                 delay(1500)
                 val cam = camera ?: return@launch
                 if (!state.connected || state.restricted) return@launch
+                // 自动传输关闭时，对账降级为「只刷新照片列表」，让相机端拍照后主页自动出现新照片
+                if (!autoTransferEnabled()) {
+                    refreshObjectsInternal(cam)
+                    return@launch
+                }
                 val storage = cam.storageIds.firstOrNull() ?: return@launch
                 val meta = runCatching { cam.staMeta(storage) }.getOrNull().orEmpty()
                 val known = knownMediaHandles()
@@ -1329,8 +1340,13 @@ object CameraSession {
         }
     }
 
+    /** 自动传输总开关（camera 包不依赖 ui 包，直接读 UiPrefs 所在的 SharedPreferences） */
+    private fun autoTransferEnabled(): Boolean =
+        appContext?.getSharedPreferences("nicolink_ui", Context.MODE_PRIVATE)
+            ?.getBoolean("auto_transfer_enabled", true) ?: true
+
     private fun enqueueAutoPull(handles: List<Int>) {
-        if (!state.connected || state.restricted) return
+        if (!state.connected || state.restricted || !autoTransferEnabled()) return
         var added = 0
         for (h in handles) {
             if (h <= 0) continue
