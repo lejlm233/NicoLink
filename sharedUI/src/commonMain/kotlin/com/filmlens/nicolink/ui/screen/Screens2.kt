@@ -111,7 +111,6 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.filmlens.nicolink.data.PhotoRepository
-import com.filmlens.nicolink.data.RawFormatProbe
 import com.filmlens.nicolink.data.cloud.AccountRepository
 import com.filmlens.nicolink.data.cloud.HeatmapManager
 import com.filmlens.nicolink.film.FilmParams
@@ -132,6 +131,10 @@ import com.filmlens.nicolink.film.ParamSpec
 import com.filmlens.nicolink.film.ParamTab
 import com.filmlens.nicolink.film.defaultWire
 import com.filmlens.nicolink.film.isAdvanced
+import com.filmlens.nicolink.film.meterChoiceIndex
+import com.filmlens.nicolink.film.normalizeMeter
+import com.filmlens.nicolink.film.resolveMeter
+import com.filmlens.nicolink.film.setMeter
 import com.filmlens.nicolink.ui.AppNav
 import com.filmlens.nicolink.ui.DevelopAiSheet
 import com.filmlens.nicolink.ui.rememberDevelopAiState
@@ -1021,15 +1024,12 @@ fun DevelopScreen(nav: AppNav) {
         label = "developImageScale"
     )
 
-    // JPEG 压缩 NEF（尼康新机型）在显影引擎里会偏暗：按文件压缩标记自动开平衡测光补偿，
-    // 不用机型白名单——读 TIFF IFD0 Compression tag 即可（新机型/新固件都覆盖）
-    val compressedRaw = remember(photoUri, photoName) {
-        val file = when {
-            photoUri?.scheme == "file" -> photoUri.path?.let { java.io.File(it) }
-            photoName != null -> java.io.File(PhotoRepository.appPictureDir(context), photoName!!)
-            else -> null
-        }
-        file?.let { RawFormatProbe.isJpegCompressedRaw(it) } ?: false
+    // RAW 默认开「平衡」测光：引擎解码新机型 NEF 后会整体偏暗，靠引擎逐张实测补偿。
+    // 这里只做「与引擎默认值对齐」——让测光面板显示的就是引擎实际在用的方法，
+    // 不再尝试从文件结构推断（IFD0 的 Compression 是缩略图的，实测恒为 1/6，与偏暗无关）。
+    // 面板语义：空方法+无标记=未指定 → RAW 平衡 / JPG 关闭；空方法+auto_exposure=false=用户显式关闭。
+    val rawSource = remember(photoName) {
+        photoName?.let { PhotoRepository.isRawName(it) } ?: false
     }
 
     // wire 参数状态（数据驱动，键=wire 名）：先铺默认值保证键齐全，再用已保存的编辑状态覆盖
@@ -1037,9 +1037,8 @@ fun DevelopScreen(nav: AppNav) {
         mutableStateMapOf<String, Any>().apply {
             putAll(defaultWire())
             if (savedEdit != null) putAll(savedEdit.wire)
-            if (compressedRaw && (this["auto_exposure_method"] as? String).isNullOrBlank()) {
-                put("auto_exposure_method", "balanced")
-            }
+            // 旧编辑状态迁移 + 未指定测光按源类型定默认（与 FilmEngine.paramsJson 同一套规则）
+            normalizeMeter(this, rawSource)
         }
     }
     var rendered by remember { mutableStateOf<ByteArray?>(null) }
@@ -1235,7 +1234,7 @@ fun DevelopScreen(nav: AppNav) {
     // wire 快照 → FilmParams（每次重组取最新）
     val params = FilmParams(
         wire = wireState.toMap(),
-        autoExposure = (wireState["auto_exposure_method"] as? String)?.isNotEmpty() ?: true,
+        autoExposure = resolveMeter(wireState, rawSource).isNotEmpty(),
         exposureEv = (wireState["exposure_compensation_ev"] as? Number)?.toFloat() ?: 0f,
         grain = (wireState["grain_active"] as? Boolean) ?: true,
         halation = (wireState["halation_active"] as? Boolean) ?: true,
@@ -1360,6 +1359,8 @@ fun DevelopScreen(nav: AppNav) {
     val restoreOriginal: () -> Unit = {
         wireState.clear()
         wireState.putAll(defaultWire())
+        // 恢复原图也要走一遍测光归一化：否则 RAW 上面板显示「关闭」、引擎却在测光
+        normalizeMeter(wireState, rawSource)
         filmId = FILM_NONE     // 恢复原图 = 胶片回到「原图」，不被自动选成 Kodak Portra 400
         paperId = PAPER_NONE   // 恢复原图 = 无相纸
         tab = 0                // 回胶片 tab：无相纸时其余编辑 tab 已禁用，让用户先选相纸解锁
@@ -1438,6 +1439,8 @@ fun DevelopScreen(nav: AppNav) {
     val applyPreset: (Preset) -> Unit = { p ->
         wireState.clear()
         wireState.putAll(p.wire)
+        // 预设里没带测光（旧预设）时按当前源类型补默认，避免面板显示「关闭」但引擎在测光
+        normalizeMeter(wireState, rawSource)
         filmId = p.filmId
         paperId = p.paperId
         previewLongEdge = null
@@ -2158,7 +2161,7 @@ private fun FilmTabPanel(
     val brands = listOf("all" to "全部", "kodak" to "KODAK", "fujifilm" to "FUJIFILM", "ilford" to "ILFORD", "cinestill" to "CINESTILL")
     val filtered = if (brand == "all") films else films.filter { it.id.contains(brand) }
     val meter = wire["auto_exposure_method"] as? String ?: ""
-    val meterLabel = METER_CHOICES[METER_VALUES.indexOf(meter).coerceIn(0, METER_CHOICES.size - 1)]
+    val meterLabel = METER_CHOICES[meterChoiceIndex(meter)]
 
     // 真实效果缩略图：首次进入触发后台逐张渲染 + 落盘，每张完成递增版本触发卡片重读。
     var thumbVersion by remember { mutableIntStateOf(0) }
@@ -2220,10 +2223,9 @@ private fun FilmTabPanel(
             PickerHeader("测光", backdrop) { onShowMeter(false) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(METER_CHOICES.size) { i ->
-                    val sel = METER_VALUES[i] == meter
+                    val sel = meterChoiceIndex(meter) == i
                     ChoiceChip(METER_CHOICES[i], sel) {
-                        wire["auto_exposure_method"] = METER_VALUES[i]
-                        wire["auto_exposure"] = METER_VALUES[i].isNotEmpty()
+                        setMeter(wire, METER_VALUES[i])
                         onEdit()
                         onShowMeter(false)
                     }

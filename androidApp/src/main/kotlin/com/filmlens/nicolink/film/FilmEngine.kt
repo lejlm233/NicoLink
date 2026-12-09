@@ -10,10 +10,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import app.spektralab.engine.SpektraLabEngine
-import com.filmlens.nicolink.data.RawFormatProbe
 import com.filmlens.nicolink.film.ColorWheelState
 import com.filmlens.nicolink.film.CurvePoint
 import com.filmlens.nicolink.film.FilmParams
+import com.filmlens.nicolink.film.resolveMeter
 import com.filmlens.nicolink.film.StockOption
 import com.filmlens.nicolink.film.VIEW_PARAM_KEYS
 import org.json.JSONObject
@@ -179,14 +179,15 @@ object FilmEngine {
         val edge = p.previewLongEdge ?: (p.wire["preview_long_edge"] as? Number)?.toInt() ?: 1200
         o.put("preview_long_edge", edge.coerceAtLeast(800))
 
-        // ── 测光（对齐权威 App 实测行为：新照片默认关闭测光，JPG/RAW 皆然）
-        // 源码 defaultLook 本意 RAW 默认 protect_highlights，但 openImage 里 applyLook
-        // 在 isRawFile 赋值之前调用（11597 vs 11605），首次导入时 isRawFile=false → 关闭。
-        // 实测确认（点"重置当前页"才变保护高光，证实时序 bug）。故默认测光=关闭，
-        // 与用户实际看到的 SpektraLab 效果一致。用户在测光 tab 仍可手动开启。
-        // 权威 applyParamsTo：auto_exposure=!meter.isEmpty()，method=meter 为空则 balanced。
+        // ── 测光（RAW 默认开「平衡」补偿解码偏暗；JPG 默认关闭）
+        // 规则集中在 ParamCatalog.resolveMeter，UI 面板与引擎共用，避免两套逻辑漂移。
+        //
+        // 为什么 RAW 默认开：新机型（Z 30 / Z50_2 等）的 NEF 经 LibRaw 解码后整体偏暗，
+        // 偏暗程度取决于解码路径（headroom vs compatible）与白平衡还原，**与文件容器结构无关**——
+        // 实测 Z 30 / D7200 / Z50_2 的 RAW 主图压缩方式完全一致（34713），而偏暗表现并不一致，
+        // 所以任何「按机型/按压缩标记」的检测都不可靠。改为按源类型统一开测光，让引擎逐张实测。
         val wireMeter = (p.wire["auto_exposure_method"] as? String) ?: ""
-        val meter = wireMeter
+        val meter = resolveMeter(p.wire, isRaw)
         o.put("auto_exposure", meter.isNotEmpty())
         o.put("auto_exposure_method", if (meter.isEmpty()) "balanced" else meter)
         o.put("exposure_compensation_ev", p.exposureEv.toDouble())
@@ -292,8 +293,8 @@ object FilmEngine {
                 // grain_sublayers_active：权威 !isMonochromeStock（黑白片走单层颗粒）
                 "grain_sublayers_active" -> o.put(k, !isMonochromeStock(filmId))
                 // 引擎只接受合法测光方法名（balanced/center/…），空串会直接抛异常。
-                // 用上面算好的 meter（默认关闭→balanced 占位但 auto_exposure=false），
-                // 忽略 wire 里的空串，否则会覆盖成 balanced 占位值。
+                // 一律用上面算好的 meter（空串→balanced 占位但 auto_exposure=false），
+                // 忽略 wire 原值，否则空串会覆盖成非法值。
                 "auto_exposure_method" -> o.put(k, if (meter.isEmpty()) "balanced" else meter)
                 // auto_exposure 由测光方法是否为空唯一决定（权威无独立开关），忽略 wire 里的值，
                 // 否则 UI 曾写入的独立 auto_exposure 会与 method 不一致。
@@ -397,7 +398,7 @@ object FilmEngine {
         val json = o.toString()
         // 诊断：落盘发出的完整参数（含类型），用于定位 hue_correction 等字段类型错误
         DiagLog.write("params-sent.json", json)
-        DiagLog.mark("params: built ${json.length}B, isRaw=$isRaw, hue_correction=${o.opt("hue_correction")}(${o.opt("hue_correction")?.javaClass?.simpleName}), scan_film=${o.opt("scan_film")}")
+        DiagLog.mark("params: built ${json.length}B, isRaw=$isRaw, meter='${wireMeter}'→'$meter'(auto=${meter.isNotEmpty()}), hue_correction=${o.opt("hue_correction")}(${o.opt("hue_correction")?.javaClass?.simpleName}), scan_film=${o.opt("scan_film")}")
         return json
     }
 
@@ -538,10 +539,6 @@ object FilmEngine {
         try {
             val raw = isRaw(context, photoUri)
             DiagLog.mark("render: isRaw=$raw")
-            if (raw && photoUri.scheme == "file" && photoUri.path != null) {
-                val c = RawFormatProbe.compression(File(photoUri.path!!))
-                DiagLog.mark("render: raw TIFF compression=$c (6=JPEG压缩NEF，需测光补偿)")
-            }
             val json = paramsJson(filmId, paperId, params, raw, imprintText(context, photoUri), imprintDataText(context, photoUri))
             applyViewAdjust(params) // 光学调色层：setViewAdjust/setViewCurves（渲染后处理）
 

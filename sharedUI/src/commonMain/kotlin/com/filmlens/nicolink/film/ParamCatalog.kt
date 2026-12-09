@@ -151,9 +151,70 @@ private fun choice(
     subTab: Int = -1,
 ) = ParamSpec(key, label, "", ParamKind.CHOICE, def, choices = choices, choiceValues = values, note = note, subTab = subTab)
 
-/** 测光方法（胶片 tab 测光面板） */
+/** 测光方法（胶片 tab 测光面板）。空串 = 「关闭」，与旧版 UI 的编码一致 */
 val METER_CHOICES = listOf("关闭", "平衡", "保护高光", "保留暗部", "中心", "中心加权", "平均", "中位数")
 val METER_VALUES = listOf("", "balanced", "protect_highlights", "protect_shadows", "center", "center_weighted", "average", "median")
+
+/** wire 里的测光值 → 选择器下标（未知值落到「关闭」） */
+fun meterChoiceIndex(value: String?): Int = METER_VALUES.indexOf(value ?: "").coerceAtLeast(0)
+
+/**
+ * 把 UI 选的测光方法写进 wire（方法名与显式关闭标记必须同时写，见 [resolveMeter]）。
+ *
+ * 「关闭」= 方法留空 + auto_exposure=false，刻意沿用旧版 UI 的写法：
+ * 旧版本读到新预设时仍按「关闭」处理，不会把 "off" 之类非法方法名发给引擎（会直接抛异常）。
+ */
+fun setMeter(wire: MutableMap<String, Any>, method: String) {
+    wire["auto_exposure_method"] = method
+    wire["auto_exposure"] = method.isNotEmpty()
+}
+
+/** 用户是否显式关掉了测光：方法留空 + auto_exposure=false（旧/新 UI 选「关闭」都这么写） */
+private fun meterExplicitlyOff(wire: Map<String, Any?>): Boolean =
+    ((wire["auto_exposure_method"] as? String) ?: "").isEmpty() && wire["auto_exposure"] == false
+
+/**
+ * 解析 wire 里的测光设置 → 引擎实际使用的方法名（空串 = 不测光）。
+ *
+ * 三态语义：
+ * - 非空方法名 → 用户显式指定，原样生效
+ * - 空方法 + auto_exposure=false → 用户显式关闭，任何源都不测光
+ *   （RAW 默认开测光不会把用户关掉的测光偷偷打开）
+ * - 空方法 + 无标记 → 未指定，由源类型决定：RAW 取 balanced（补偿解码偏暗），JPG 关闭
+ *
+ * 旧编辑状态无需迁移：旧版 UI 选「关闭」写的就是「空方法 + auto_exposure=false」，
+ * 恰好等于上面的显式关闭；从未动过测光的旧 RAW 编辑则按新默认开测光（本次修复的意图）。
+ *
+ * UI 与引擎共用这一个函数，保证面板显示的就是引擎实际在用的方法。
+ */
+fun resolveMeter(wire: Map<String, Any?>, isRaw: Boolean): String {
+    val method = (wire["auto_exposure_method"] as? String) ?: ""
+    if (method.isNotEmpty()) {
+        // 非法方法名（历史中间版本写入过 "off" 之类）按「关闭」处理：
+        // 面板 meterChoiceIndex 对未知值也落到「关闭」，这里保持一致，且绝不下发引擎（会抛异常）。
+        return if (method in METER_VALUES) method else ""
+    }
+    if (meterExplicitlyOff(wire)) return ""
+    return if (isRaw) "balanced" else ""
+}
+
+/**
+ * 把一份 wire 参数补成「测光已定」状态，与 [resolveMeter] 的默认值保持一致：
+ * 未指定且是 RAW → 写入「平衡」（连同 auto_exposure=true）；显式关闭则原样保留。
+ *
+ * 凡是整体覆盖 wire 的地方（进入页面 / 恢复原图 / 应用预设）都要过一遍，
+ * 否则测光面板显示的「关闭」和引擎实际在用的方法会不一致。
+ */
+fun normalizeMeter(wire: MutableMap<String, Any>, isRaw: Boolean) {
+    val method = wire["auto_exposure_method"] as? String
+    if (!method.isNullOrBlank()) {
+        // 非法方法名（历史中间版本写入过 "off" 等）：改写成标准的「关闭」编码，别让它流到引擎或旧版本
+        if (method !in METER_VALUES) setMeter(wire, "")
+        return
+    }
+    if (meterExplicitlyOff(wire)) return
+    if (isRaw) setMeter(wire, "balanced")
+}
 
 /** 配光（冲印 tab） */
 val PRINTING_CHOICES = listOf("自动", "暖调", "冷调")
