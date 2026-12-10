@@ -154,8 +154,17 @@ fun splitCameraName(name: String): Pair<String, String> {
 
 /**
  * 机型图片资源匹配：同一个资源名同时用于 assets/camera_shelf 与 assets/camera_models。
- * 相机返回的机型字符串写法不固定（Z70 / Z 70 / z70 / z 70 / NIKON Z-70 / Z70 (Body) 等），
- * 先归一化再精确匹配，最后用包含关系兜底，避免已连上相机却因名字写法找不到图片。
+ *
+ * 尼康 PTP 返回的机型写法不固定，且**世代用的是下划线数字**而不是罗马数字：
+ * `Z6_3` / `Z 6_3` / `Z6III` / `Z 6 III` / `Z6 Mark III` 都是 Z6III，
+ * `Z6_2` / `Z6II` 都是 Z6II，`Z50_2` / `Z50II` 都是 Z50II。
+ *
+ * 所以这里不维护「相机可能返回什么字符串」的白名单（机型只会越来越多），
+ * 而是把任意写法解析成规范键 `z<家族>g<世代><变体>`（无世代时 `z<家族>`），
+ * 两侧（资源名 / 相机字符串）都走同一套解析再比对。
+ *
+ * 注意：本表只决定「显示哪张机型图 / 显示什么型号文字」，
+ * 不参与任何协议能力分支——不要用机型名去开关功能。
  */
 object CameraModelArt {
     /** 已有图片的机型资源名（与两个 assets 目录文件名一致；新增机型只需加图片并在这里登记） */
@@ -163,36 +172,82 @@ object CameraModelArt {
         "Z30", "Z50II", "Z5II", "Z5IIC", "Z6II", "Z6III", "Z7II", "Z8", "Z9", "Zf", "Zfc", "Z70",
     )
 
-    /** 非标准写法的别名（归一化后的 key → 资源名） */
-    private val ALIASES = mapOf(
-        "z6markii" to "Z6II", "z6mark2" to "Z6II",
-        "z7markii" to "Z7II", "z7mark2" to "Z7II",
-        "z6markiii" to "Z6III", "z6mark3" to "Z6III",
-        "z50markii" to "Z50II", "z50mark2" to "Z50II",
-        "z5markii" to "Z5II", "z5mark2" to "Z5II",
-        "z70" to "Z70", // 显式兜底：Z 70 / z 70 / Z-70 等写法
-    )
+    /** 资源名 → 规范键（懒加载，只算一次） */
+    private val assetKeys: List<Pair<String, String>> by lazy {
+        assets.mapNotNull { name -> canonical(compact(name))?.let { name to it } }
+    }
 
-    /** 归一化：去括号后缀与品牌、去空格/分隔符、罗马数字转字母、统一小写 */
-    private fun keyOf(raw: String): String {
+    /** 资源名 → 去分隔符的小写形式，用于「型号嵌在长描述里」的兜底 */
+    private val assetCompact: List<Pair<String, String>> by lazy {
+        assets.map { it to compact(it) }
+    }
+
+    /** 世代写字母：z6ii / z6iii / z5iic / z6markii / z6mark2（数字世代由下一条兜住） */
+    private val GEN_LETTER = Regex("^z(\\d+)(mark)?(iii|ii|iv|i)(c?)$")
+
+    /** 世代写数字：Z6_3 → z63、Z50_2 → z502（尼康 PTP 的实际写法） */
+    private val GEN_DIGIT = Regex("^z(\\d+)(mark)?([23])(c?)$")
+
+    /** 没有世代：z30 / z50 / z70 / z8 / z9 / z6 / zf / zfc */
+    private val PLAIN = Regex("^z(\\d+|f|fc)$")
+
+    /**
+     * 归一化：去括号尾巴与品牌、罗马数字转字母、去掉所有分隔符，统一小写。
+     * 例："NIKON Z-70 (Body)" → "z70"，"Z 6_3" → "z63"。
+     */
+    private fun compact(raw: String): String {
         var s = raw.trim().lowercase()
-        s = s.replace(Regex("\\(.*?\\)|（.*?）|\\[.*?\\]"), "") // 去掉 (Body)/(套机) 等尾巴
+        s = s.replace(Regex("\\(.*?\\)|（.*?）|\\[.*?\\]"), "") // (Body) / (套机) 等尾巴
         s = s.replace("Ⅰ", "i").replace("Ⅱ", "ii").replace("Ⅲ", "iii").replace("Ⅳ", "iv")
-        s = s.replace("nikon", "").replace("尼康", "")
-        s = s.replace(Regex("[\\s\\u00A0\\u3000\\-_./\\\\]"), "")
+        s = s.replace("ⅰ", "i").replace("ⅱ", "ii").replace("ⅲ", "iii").replace("ⅳ", "iv")
+        s = s.replace("nikon", "").replace("尼康", "").replace("corporation", "")
+        s = s.replace(Regex("[\\s\\u00A0\\u3000\\-_./\\\\]+"), "")
         return s.trim()
+    }
+
+    /** 解析成规范键；不是尼康 Z 系列机型返回 null（未知机型由调用方回退相机图标） */
+    private fun canonical(compact: String): String? {
+        GEN_LETTER.matchEntire(compact)?.let { m ->
+            val gen = when (m.groupValues[3]) {
+                "i" -> 1
+                "ii" -> 2
+                "iii" -> 3
+                "iv" -> 4
+                else -> 0
+            }
+            return "z${m.groupValues[1]}g$gen${m.groupValues[4]}"
+        }
+        GEN_DIGIT.matchEntire(compact)?.let { m ->
+            return "z${m.groupValues[1]}g${m.groupValues[3]}${m.groupValues[4]}"
+        }
+        PLAIN.matchEntire(compact)?.let { return compact }
+        return null
     }
 
     /** 由机型字符串找图片资源名；找不到返回 null，由调用方回退相机图标 */
     fun assetFor(model: String?): String? {
-        val key = model?.let(::keyOf)?.takeIf { it.isNotBlank() } ?: return null
-        assets.firstOrNull { keyOf(it) == key }?.let { return it }
-        ALIASES[key]?.let { return it }
-        // 兜底：型号嵌在更长的描述里（如 "Z70 Body"、"Nikon Corporation Z 70"）
-        return assets.map { it to keyOf(it) }
-            .filter { (_, k) -> k.length >= 3 && key.contains(k) }
+        val c = compact(model ?: return null)
+        if (c.isBlank()) return null
+        canonical(c)?.let { key -> assetKeys.firstOrNull { it.second == key }?.let { return it.first } }
+        // 兜底：型号后面还跟了非数字修饰（如 "Z6III Body" 没写括号）；数字修饰不匹配，避免 z6g2 命中 z6g20
+        return assetCompact
+            .filter { (_, k) -> k.isNotBlank() && c.startsWith(k) && c.drop(k.length).none { it.isDigit() } }
             .maxByOrNull { (_, k) -> k.length }
             ?.first
+    }
+
+    /**
+     * 机型显示名：把相机返回的原始写法（Z6_3 / Z 6_3）规范成「Z6 III」这类可读写法。
+     * 只用于界面展示，找不到对应机型图时返回 null，由调用方保留原始文字。
+     */
+    fun displayName(model: String?): String? {
+        val asset = assetFor(model) ?: return null
+        return when (asset) {
+            "Zf" -> "Z f"
+            "Zfc" -> "Z fc"
+            "Z5IIC" -> "Z5 IIC"
+            else -> asset.replace(Regex("^(Z\\d+)(I{1,3})$"), "$1 $2")
+        }
     }
 }
 

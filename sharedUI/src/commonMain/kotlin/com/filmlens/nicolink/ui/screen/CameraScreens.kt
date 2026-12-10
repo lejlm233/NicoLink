@@ -355,8 +355,13 @@ fun CameraTabContent(
                         CameraModelIcon(state.model, Modifier.size(52.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(state.model.ifBlank { "尼康相机" }, color = colors.textPrimary,
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            // 相机返回 Z6_3 这类写法时规范成 Z6 III 展示；认不出的机型保留原文
+                            Text(
+                                CameraModelArt.displayName(state.model)
+                                    ?: state.model.ifBlank { "尼康相机" },
+                                color = colors.textPrimary,
+                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 BatteryIcon(state.battery, Modifier.size(16.dp, 9.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -2057,7 +2062,7 @@ fun MonitorScreen(nav: AppNav) {
                         ) { HistogramOverlay(histogram, Modifier.padding(3.dp)) }
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            StatusChip { Text(state.model.ifBlank { "Nikon Z30" }, color = Color(0xFFE8DCC0), fontSize = 12.sp, fontFamily = FontFamily.Serif) }
+                            StatusChip { Text(CameraModelArt.displayName(state.model) ?: state.model.ifBlank { "Nikon Z30" }, color = Color(0xFFE8DCC0), fontSize = 12.sp, fontFamily = FontFamily.Serif) }
                             Spacer(Modifier.height(4.dp))
                             StatusChip {
                                 BatteryIcon(state.battery)

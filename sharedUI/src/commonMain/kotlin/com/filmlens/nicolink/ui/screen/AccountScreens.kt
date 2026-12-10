@@ -1037,7 +1037,9 @@ private fun CameraTile(cam: SavedCameraDto, onLongPress: () -> Unit) {
     // 品牌/型号以相机名（权威字段）为准重算，兼容云端旧缓存里已存错的拆分值
     val (nameBrand, nameModel) = splitCameraName(cam.name)
     val brandText = nameBrand.ifBlank { cam.brand.ifBlank { "Nikon" } }
-    val modelText = nameModel.ifBlank { cam.model.ifBlank { cam.serial.ifBlank { "—" } } }
+    val rawModel = nameModel.ifBlank { cam.model.ifBlank { cam.serial.ifBlank { "—" } } }
+    // Z6_3 → Z6 III：陈列架与监看页保持同一套机型显示
+    val modelText = CameraModelArt.displayName(rawModel) ?: rawModel
     val dateText = if (cam.last_connected_at > 0) {
         SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(cam.last_connected_at))
     } else "—"
@@ -1188,7 +1190,8 @@ fun CameraConnectedPopup(
     val pacifico = remember(context) { loadPacifico(context) }
     // 标题逐字显示：Pacifico 连笔字体逐字会断连笔，故用淡入的字数递增营造打字机仪式感
     val (brand, model) = splitCameraName(cam.name)
-    val title = "$brand $model".trim()
+    // 相机返回 Z6_3 时弹窗标题显示「Nikon Z6 III」
+    val title = "$brand ${CameraModelArt.displayName(model) ?: model}".trim()
     val cameraAlpha by animateFloatAsState(if (visible) 1f else 0f, tween(700))
     val cameraScale by animateFloatAsState(if (visible) 1f else 0.82f, tween(700))
     // 光晕 0→1（一次性动画）
