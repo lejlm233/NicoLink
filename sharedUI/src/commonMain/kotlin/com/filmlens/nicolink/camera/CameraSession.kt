@@ -20,6 +20,7 @@ import com.filmlens.nicolink.camera.ptp.PtpIpTransport
 import com.filmlens.nicolink.camera.ptp.PtpProp
 import com.filmlens.nicolink.data.PhotoRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,7 +48,17 @@ object CameraSession {
     private const val TAG = "NicoLinkCamera"
     private const val MAX_LOG_LINES = 400
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * 后台协程统一兜底：这里全是长生命周期的 IO 协程（心跳/事件/对账/缩略图/下载），
+     * 任何一个漏网的异常都会直接杀进程。加上 handler 后先落盘到 [CrashLog] 再继续，
+     * 让「连接成功后闪退」这类问题在用户机器上也能留下堆栈。
+     */
+    private val crashHandler = CoroutineExceptionHandler { _, e ->
+        CrashLog.record("CameraSession", e)
+        log("后台协程异常：${e.javaClass.simpleName}: ${e.message}")
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + crashHandler)
     private var appContext: Context? = null
 
     /**
@@ -371,6 +382,7 @@ object CameraSession {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+        CrashLog.init(context.applicationContext)
         savedCameras = CameraStore.savedCameras(context.applicationContext)
         // 从 UiPrefs 的持久化位置恢复连接模式（camera 包不依赖 ui 包，直接读 SharedPreferences）。
         // 之前 connectMode 恒为 "sta"，导致自动重连在 AP 模式下也按 STA 走、跳过 192.168.1.1 直探。

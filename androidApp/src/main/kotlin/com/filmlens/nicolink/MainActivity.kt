@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.filmlens.nicolink.camera.CameraSession
+import com.filmlens.nicolink.camera.CrashLog
 import com.filmlens.nicolink.film.AndroidFilmBridge
 import com.filmlens.nicolink.film.AutoDeveloper
 import com.filmlens.nicolink.ui.App
@@ -84,6 +85,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 全局崩溃落盘：必须最先安装，才能抓到启动早期的异常
+        CrashLog.init(applicationContext)
+        CrashLog.installUncaughtHandler()
         handleLazyFilmIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

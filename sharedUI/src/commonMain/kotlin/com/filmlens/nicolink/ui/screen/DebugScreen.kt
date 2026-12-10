@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filmlens.nicolink.camera.CameraSession
+import com.filmlens.nicolink.camera.CrashLog
 import com.filmlens.nicolink.ui.AppNav
 import com.filmlens.nicolink.ui.shared.GlassIconButton
 import com.filmlens.nicolink.ui.shared.GlassPage
@@ -61,7 +62,16 @@ fun DebugScreen(nav: AppNav) {
 
     // 输出日志：剪贴板 + 外部存储文件（adb pull 可拉）
     val exportLogs: () -> Unit = {
-        val text = logs.joinToString("\n")
+        val crash = CrashLog.read(context)
+        val text = buildString {
+            append(logs.joinToString("\n"))
+            if (crash.isNotBlank()) {
+                appendLine()
+                appendLine()
+                appendLine("===== 崩溃日志（crash_kotlin.log）=====")
+                append(crash)
+            }
+        }
         clipboard.setText(AnnotatedString(text))
         val dir = File(context.getExternalFilesDir(null), "debug").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
@@ -124,9 +134,33 @@ fun DebugScreen(nav: AppNav) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "日志文件：Android/data/${context.packageName}/files/debug/（adb pull 可拉取）\n" +
-                        "实时镜像：cacheDir/nicolink_debug.log（run-as 可读，超 400KB 截断）",
+                        "实时镜像：cacheDir/nicolink_debug.log（run-as 可读，超 400KB 截断）\n" +
+                        "崩溃日志：filesDir/crash_kotlin.log（点「输出日志」会一并导出）",
                     color = colors.textTertiary, fontSize = 11.sp,
                 )
+
+                // 崩溃摘要：本次运行捕获到的最后一个未处理异常（没有则不占位）
+                CrashLog.lastCrash?.let { crash ->
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.bgCard)
+                            .padding(12.dp)
+                    ) {
+                        Text("最近一次崩溃", color = colors.brandDanger, fontSize = 13.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(crash, color = colors.textSecondary, fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace)
+                        Spacer(Modifier.height(8.dp))
+                        Text("清空崩溃日志", color = colors.textTertiary, fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                CrashLog.clear()
+                                toast = "崩溃日志已清空"
+                            }.padding(vertical = 4.dp))
+                    }
+                }
 
                 Spacer(Modifier.height(18.dp))
                 Text("能力探测报告", color = colors.textPrimary, fontSize = 15.sp,
