@@ -9,6 +9,8 @@ import com.filmlens.nicolink.camera.CameraDeviceInfo
 import com.filmlens.nicolink.camera.CameraObject
 import com.filmlens.nicolink.camera.ExposureInfo
 import com.filmlens.nicolink.camera.ShutterValue
+import com.filmlens.nicolink.camera.dedupeCameraObjects
+import com.filmlens.nicolink.camera.isRepeatedStorageHandles
 
 /**
  * 尼康 PTP 会话：会话打开、机型信息、相机照片列表、缩略图、分段下载、拍照、实时取景、首次注册。
@@ -243,8 +245,12 @@ class NikonCamera(
      * 不受锁，改走 [staDirectList] 直读通道。
      */
     suspend fun listObjects(limitPerStorage: Int = 400): List<CameraObject> {
-        val storages = storageIds.ifEmpty { loadStorageIds() }
+        val storages = storageIds.ifEmpty { loadStorageIds() }.distinct()
         val result = mutableListOf<CameraObject>()
+        // 双卡槽机型某个卡位为空时，loadHandles 会回退到 storage=-1（全存储），
+        // 把另一张卡的整卡句柄又列一遍。重复的（卡号, 句柄）会让 Compose 网格 key 撞车直接崩，
+        // 所以「句柄集合与已列过的卡完全一致」就整卡跳过，末尾再按真实卡号去重兜底。
+        val listedHandleSets = mutableListOf<Set<Int>>()
         lastListAccessDenied = false
         for (storage in storages) {
             val handles = loadHandles(storage)
@@ -252,6 +258,12 @@ class NikonCamera(
                 log("卡 0x${storage.toString(16)}：无对象句柄")
                 continue
             }
+            val handleSet = handles.toHashSet()
+            if (isRepeatedStorageHandles(listedHandleSets, handleSet)) {
+                log("卡 0x${storage.toString(16)}：句柄与已列过的卡完全一致（空槽回退全存储），跳过")
+                continue
+            }
+            listedHandleSets.add(handleSet)
             log("卡 0x${storage.toString(16)}：${handles.size} 个对象")
             val mediaHandles = handles.filter { staFormat(it) != null }
             val sample = mediaHandles.firstOrNull()
@@ -278,8 +290,11 @@ class NikonCamera(
         if (result.isEmpty() && lastListAccessDenied) {
             log("对象访问被拒：相机处于拍摄模式。请按 ▶ 切到回放模式后刷新")
         }
-        if (result.isNotEmpty()) lastKnownMediaHandles = result.map { it.handle }.toSet()
-        return result.sortedByDescending { it.captureDate }
+        // 兜底：无论上面哪条通道，同一（卡号, 句柄）只留一条，避免网格 key 撞车
+        val deduped = dedupeCameraObjects(result)
+        if (deduped.size != result.size) log("列表去重：${result.size} → ${deduped.size} 条（空槽回退重复）")
+        if (deduped.isNotEmpty()) lastKnownMediaHandles = deduped.map { it.handle }.toSet()
+        return deduped.sortedByDescending { it.captureDate }
     }
 
     /**
