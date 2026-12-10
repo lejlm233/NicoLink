@@ -242,6 +242,55 @@ private fun filterCameraDayGrid(
     return out
 }
 
+/** 卡槽切换条：全部 / 卡1 / 卡2（只显示数量；选中实心品牌色） */
+@Composable
+private fun StorageSwitchRow(
+    storages: List<Int>,
+    active: Int?,
+    countOf: (Int) -> Int,
+    onSelect: (Int?) -> Unit,
+) {
+    val colors = LocalLazyFilmColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StorageChip(
+            label = "全部 · ${storages.sumOf { countOf(it) }}",
+            active = active == null,
+            color = colors.brandPrimary,
+            onClick = { onSelect(null) },
+        )
+        storages.forEachIndexed { i, s ->
+            StorageChip(
+                label = "卡${i + 1} · ${countOf(s)}",
+                active = active == s,
+                color = colors.brandPrimary,
+                onClick = { onSelect(s) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageChip(label: String, active: Boolean, color: Color, onClick: () -> Unit) {
+    val colors = LocalLazyFilmColors.current
+    val shape = RoundedCornerShape(50)
+    Text(
+        text = label,
+        color = if (active) Color.White else colors.textSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(shape)
+            .border(1.dp, if (active) color else colors.textDisabled.copy(alpha = 0.5f), shape)
+            .background(if (active) color else colors.bgSurface.copy(alpha = 0.6f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
 /** 机型缩略图（assets/camera_models，来自桌面「尼康相机图片」，已压到 ~20KB/张）；未知机型回退相机图标 */
 @Composable
 private fun CameraModelIcon(model: String?, modifier: Modifier = Modifier) {
@@ -277,7 +326,10 @@ fun CameraTabContent(
     val colors = LocalLazyFilmColors.current
     val landscape = isLandscape()
     val state = CameraSession.state
-    val objects = CameraSession.objects
+    // 双卡槽：只展示当前所选卡的照片（单卡机型两者相同）
+    val objects = CameraSession.visibleObjects
+    val storages = CameraSession.storages
+    val activeStorage = CameraSession.activeStorage
     // 分组格式筛选：按「camera + 日期 key」独立并持久化（默认 3=全部显示）
     val formatFilters = remember { mutableStateMapOf<String, Int>() }
     fun formatMask(key: String): Int = formatFilters[key] ?: UiPrefs.photoFormatFilter("camera", key)
@@ -391,6 +443,18 @@ fun CameraTabContent(
                         )
                     }
                 }
+                // 双卡槽切换（只有真的读到多张卡才显示；单卡机型不占空间；多选态隐藏）
+                if (storages.size > 1 && !selectMode) {
+                    item(span = { GridItemSpan(if (landscape) 4 else 3) }) {
+                        StorageSwitchRow(
+                            storages = storages,
+                            active = activeStorage,
+                            // 计数用全量列表，否则选中某张卡后「全部」会跟着变小
+                            countOf = { s -> CameraSession.objects.count { it.storageId == s } },
+                            onSelect = { CameraSession.selectStorage(it) },
+                        )
+                    }
+                }
                 // 自动传输进度条（跨整行）
                 val auto = CameraSession.autoTransfer
                 val autoProgress = CameraSession.transfer
@@ -436,7 +500,9 @@ fun CameraTabContent(
                                 EmptyHint(when {
                                     err != null -> "照片读取失败：$err\n点右上角刷新重试"
                                     CameraSession.objectsDenied -> "相机处于拍摄模式，对象访问被锁\n请按相机背面的 ▶ 键切到回放模式，再点右上角刷新"
-                                    objects.isEmpty() -> "没有读到相机里的照片\n以下是最近协议日志，可能包含原因"
+                                    CameraSession.objects.isEmpty() -> "没有读到相机里的照片\n以下是最近协议日志，可能包含原因"
+                                    // 双卡槽：选中的卡是空的，但别的卡有照片
+                                    objects.isEmpty() -> "这张卡没有照片，点上面的「全部」看另一张卡"
                                     else -> "当前筛选下没有照片，点日期旁的 JPG / RAW 恢复显示"
                                 })
                             }

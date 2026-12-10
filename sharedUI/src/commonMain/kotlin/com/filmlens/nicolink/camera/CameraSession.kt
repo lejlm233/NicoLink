@@ -146,6 +146,27 @@ object CameraSession {
     var objectsDenied by mutableStateOf(false)
         private set
 
+    /** 相机可用卡槽（按卡号升序，顺序稳定；只含真正读到照片的卡；单卡机型通常 1 项） */
+    val storages: List<Int>
+        get() = objects.map { it.storageId }.distinct().sorted()
+
+    /** 当前查看的卡槽：null=全部卡（双卡槽切换用） */
+    var selectedStorage by mutableStateOf<Int?>(null)
+        private set
+
+    /** 实际生效的卡槽：选中的卡不在当前列表里（拔卡/换卡）时自动退回「全部」 */
+    val activeStorage: Int?
+        get() = selectedStorage?.takeIf { it in storages }
+
+    /** 切换卡槽：传 null 表示看全部 */
+    fun selectStorage(id: Int?) {
+        selectedStorage = id
+    }
+
+    /** 相机 Tab 实际展示的照片：按所选卡槽过滤（列表本身不裁剪，下载/删除仍用全量） */
+    val visibleObjects: List<CameraObject>
+        get() = activeStorage?.let { s -> objects.filter { it.storageId == s } } ?: objects
+
     var transfer by mutableStateOf<TransferProgress?>(null)
         private set
 
