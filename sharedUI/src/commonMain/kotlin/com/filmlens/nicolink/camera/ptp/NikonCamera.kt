@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 
 import com.filmlens.nicolink.camera.CameraDeviceInfo
 import com.filmlens.nicolink.camera.CameraObject
+import com.filmlens.nicolink.camera.CameraStaMeta
 import com.filmlens.nicolink.camera.ExposureInfo
 import com.filmlens.nicolink.camera.ShutterValue
 import com.filmlens.nicolink.camera.dedupeCameraObjects
@@ -34,8 +35,15 @@ class NikonCamera(
     private var lastFrameLogMs = 0L
     private var accessProbed = false
 
-    /** 直读态（STA 固件锁标准命令）：0x100A 缩略图必被拒，直接走 0x9530 */
-    private var staDirectThumbs = false
+    /** 0x9530 机身预览不可用时只告警一次（避免整卡每张都刷日志） */
+    private var partialImageWarned = false
+
+    /**
+     * 标准 `0x100A GetThumb` 是否可用：null=未探过，true/false=已确认。
+     * 不同机身差异很大（Z50 等新型号在 STA 锁态下也可能放行），所以每次会话实探一次，
+     * 不做「STA 锁态一律跳过」的推断。
+     */
+    private var stdThumbUsable: Boolean? = null
 
     /** 最近一次非 App 态列表看到的媒体句柄（拍照轮询的「拍前基线」） */
     private var lastKnownMediaHandles: Set<Int> = emptySet()
@@ -320,11 +328,10 @@ class NikonCamera(
         tryOp("MetaData(0x9434)") {
             transport.transaction(0x9434, params = listOf(storage, 0, 0), dataPhase = PtpIp.PHASE_DATA_IN)
         }?.let { r ->
-            parseStaMeta(r.data)?.let { meta ->
-                if (meta.isNotEmpty()) {
-                    val first = meta.entries.first()
-                    log("探针 0x9434 命中 ${meta.size} 条，首条 0x${first.key.toString(16)} ${first.value.first}B")
-                }
+            val meta = CameraStaMeta.parse(r.data, handles.toSet())
+            if (!meta.isNullOrEmpty()) {
+                val first = meta.first()
+                log("探针 0x9434 命中 ${meta.size} 条，首条 0x${first.handle.toString(16)} ${first.size}B date=${first.date.ifBlank { "无" }}")
             }
         }
         // ② 0x9421 64 位大小
@@ -408,12 +415,24 @@ class NikonCamera(
             return emptyList()
         }
         log("STA 直读可用：样本 0x${sample.toString(16)} size=$sampleSize head=${head.size}B")
-        staDirectThumbs = true
-        val meta = loadStaMeta(storage)
+        // 已知媒体句柄传给解析器：命中率高说明布局猜对了（不同世代 0x9434 布局不同）
+        val meta = loadStaMeta(storage, media.toSet())
         if (meta.isNotEmpty()) log("0x9434 元数据命中 ${meta.size} 条")
+        val missing = recent.count { meta[it]?.second.isNullOrBlank() }
+        if (missing > 0) log("0x9434 时间缺失 $missing 张，读文件头 EXIF 补日期")
+        // 0x9434 时间缺失时（布局未知/字段为空）读文件头 EXIF 日期兜底。
+        // 每次 0x9431 都是一个往返，这里给个预算，只补最新的若干张，避免整卡几百次请求拖慢列表。
+        var exifBudget = EXIF_DATE_BUDGET
+        var exifFilled = 0
         val out = recent.map { h ->
             val ext = staFormat(h) ?: "bin"
             val m = meta[h]
+            var date = m?.second.orEmpty()
+            if (date.isBlank() && exifBudget > 0 && ext != "mov") {
+                exifBudget--
+                date = readExifDate(h).orEmpty()
+                if (date.isNotBlank()) exifFilled++
+            }
             CameraObject(
                 handle = h,
                 storageId = storage,
@@ -426,9 +445,10 @@ class NikonCamera(
                     "mov" -> 0xB003
                     else -> 0x3801
                 },
-                captureDate = m?.second ?: "",
+                captureDate = date,
             )
         }
+        if (exifFilled > 0) log("EXIF 日期补齐 $exifFilled 张（预算 $EXIF_DATE_BUDGET）")
         lastListAccessDenied = false
         log("直读列表：${out.size} 个对象")
         lastKnownMediaHandles = out.map { it.handle }.toSet()
@@ -436,37 +456,21 @@ class NikonCamera(
     }
 
     /**
-     * 0x9434 GetObjectsMetaData(storage,0,0) 载荷：
-     * u32 版本, u32 数量, 数量 × { u32 handle, u32 size, u8 保留, u8 秒, u8 分, u8 时, u8 日, u8 月, u16 年 }
+     * 0x9434 GetObjectsMetaData(storage,0,0) 全卡元数据。
+     * 载荷布局随世代/固件不同（见 [CameraStaMeta]），交给纯逻辑解析器自适应。
      */
-    private suspend fun loadStaMeta(storage: Int): Map<Int, Pair<Long, String>> {
+    private suspend fun loadStaMeta(storage: Int, knownHandles: Set<Int> = emptySet()): Map<Int, Pair<Long, String>> {
         val r = runCatching {
             transport.transaction(0x9434, params = listOf(storage, 0, 0), dataPhase = PtpIp.PHASE_DATA_IN)
         }.getOrNull()
-        return parseStaMeta(r?.data) ?: emptyMap()
+        val records = CameraStaMeta.parse(r?.data, knownHandles) ?: return emptyMap()
+        return records.associate { it.handle to (it.size to it.date) }
     }
 
-    private fun parseStaMeta(data: ByteArray?): Map<Int, Pair<Long, String>>? {
-        if (data == null || data.size < 8) return null
-        val count = PtpCodec.readU32(data, 4)
-        if (count < 0 || count > 100000 || data.size < 8 + count * 16) return null
-        val out = HashMap<Int, Pair<Long, String>>(count)
-        for (i in 0 until count) {
-            val p = 8 + i * 16
-            val handle = PtpCodec.readU32(data, p)
-            val size = PtpCodec.readU32(data, p + 4).toLong() and 0xFFFFFFFFL
-            val sec = data[p + 9].toInt() and 0xFF
-            val min = data[p + 10].toInt() and 0xFF
-            val hour = data[p + 11].toInt() and 0xFF
-            val day = data[p + 12].toInt() and 0xFF
-            val month = data[p + 13].toInt() and 0xFF
-            val year = PtpCodec.readU16(data, p + 14)
-            val time = if (year in 1970..2200 && month in 1..12 && day in 1..31 && hour < 24 && min < 60 && sec < 60) {
-                "%04d%02d%02dT%02d%02d%02d".format(year, month, day, hour, min, sec)
-            } else ""
-            out[handle] = size to time
-        }
-        return out
+    /** 读文件头前 64KB 抽 EXIF 拍摄时间（0x9434 没给日期时的兜底，不依赖机型） */
+    private suspend fun readExifDate(handle: Int): String? {
+        val head = runCatching { getPartialExBytes(handle, 0L, EXIF_HEAD_BYTES) }.getOrNull() ?: return null
+        return CameraStaMeta.findExifDate(head)
     }
 
     /** 0x9431 GetPartialObjectEx：64 位偏移区间读，返回原始字节（被拒/异常返回 null） */
@@ -491,6 +495,7 @@ class NikonCamera(
      * 响应参数[1] 是这张预览的总长度。先试 type=0 再试 1，用于 STA 锁态下的缩略图兜底。
      */
     private suspend fun staPartialImage(handle: Int): ByteArray? {
+        var failCode: Int? = null
         for (type in listOf(0, 1)) {
             val out = java.io.ByteArrayOutputStream()
             var total = -1L
@@ -506,6 +511,7 @@ class NikonCamera(
                 val chunk = r.data
                 if (!r.ok || chunk == null || chunk.isEmpty()) {
                     failed = true
+                    if (!r.ok) failCode = r.code
                     break
                 }
                 if (total < 0) {
@@ -519,6 +525,10 @@ class NikonCamera(
             }
             val bytes = out.toByteArray()
             if (!failed && bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) return bytes
+        }
+        if (failCode != null && !partialImageWarned) {
+            partialImageWarned = true
+            log("0x9530 机身预览不可用（${PtpResp.name(failCode!!)}），JPG 改走文件头内嵌兜底")
         }
         return null
     }
@@ -616,54 +626,60 @@ class NikonCamera(
     }
 
     /**
-     * @param preferEmbedded 是否优先读文件头内嵌缩略图。仅对 RAW(NEF) 传 true——
-     *   NEF 头部的第一个 SOI 就是内嵌预览，解析可靠且快；JPG 头部的第一个 SOI 是主 JPEG 起点，
-     *   其后的第一个 EOI 落在 EXIF 缩略图段内部，截出的字节不是有效 JPEG（会显示失败），
-     *   所以 JPG 必须传 false 走 0x9530。
+     * 相机缩略图（按可用性依次尝试）：
+     * ① 标准 `0x100A GetThumb`：AP 模式可用；STA 锁态多数固件拒绝，但个别机身仍放行，
+     *    所以每次会话只探一次——被拒就本会话不再发，避免每张缩略图白等一个往返。
+     * ② RAW(NEF) 文件头内嵌预览（`0x9431` 单次区间读）：NEF 第一个 SOI 就是预览，解析可靠且快。
+     * ③ 机身现生成预览 `0x9530`（分块循环）：JPG 的主路径。Z30 实测 JPG/NEF 都出图，
+     *    之前把 JPG 改走文件头内嵌导致部分 JPG 截出无效字节流 → 缩略图全空，是回归。
+     * ④ JPG 在 0x9530 也不出图时的最后兜底：文件头 EXIF 缩略图（不依赖机型，但可能失败）。
+     *
+     * @param preferEmbedded 是否优先读文件头内嵌图。仅 RAW 传 true（NEF 解析可靠）；
+     *   JPG 必须走 0x9530 优先，否则会把主图 SOI + EXIF 段误截成非法 JPEG。
      */
     suspend fun thumbnail(handle: Int, preferEmbedded: Boolean = false): ByteArray? {
-        if (!staDirectThumbs) {
-            val r = transport.transaction(PtpOp.GET_THUMB, params = listOf(handle), dataPhase = PtpIp.PHASE_DATA_IN)
-            if (r.ok) return r.data?.takeIf { it.size > 4 }
+        if (stdThumbUsable != false) {
+            val r = runCatching {
+                transport.transaction(PtpOp.GET_THUMB, params = listOf(handle), dataPhase = PtpIp.PHASE_DATA_IN)
+            }.getOrNull()
+            val data = r?.data?.takeIf { r.ok && it.isJpegBytes() }
+            if (data != null) {
+                if (stdThumbUsable == null) log("GetThumb(0x100A) 可用")
+                stdThumbUsable = true
+                return data
+            }
+            if (r != null && !r.ok) {
+                if (stdThumbUsable == null) log("GetThumb(0x100A) 被拒（${PtpResp.name(r.code)}），改用直读通道")
+                stdThumbUsable = false
+            }
         }
-        // STA 直读态优化：RAW 先读文件头（0x9431 单次请求）解析内嵌 JPEG，
-        // 避免 0x9530 全尺寸预览 + 10KB 分块循环（往返多、慢）。JPG 不走此路（见上）。
+        // RAW 快速路径：NEF 头部的第一个 SOI 就是内嵌预览，单次 0x9431 请求即可
         if (preferEmbedded) {
-            staEmbeddedThumb(handle)?.let { return it }
+            runCatching { staEmbeddedThumb(handle) }.getOrNull()?.let { return it }
         }
-        // 兜底 / JPG：0x9530 机身现生成预览
-        return staPartialImage(handle)
+        // JPG 的主路径 / RAW 的兜底：0x9530 机身现生成预览（Z30 实测可靠）
+        staPartialImage(handle)?.let { return it }
+        // JPG 最后兜底：仅当 0x9530 也不出图时才试文件头 EXIF 缩略图（Z50 等机身）
+        if (!preferEmbedded) return runCatching { staEmbeddedThumb(handle) }.getOrNull()
+        return null
     }
 
+    private fun ByteArray.isJpegBytes(): Boolean =
+        size > 4 && this[0] == 0xFF.toByte() && this[1] == 0xD8.toByte()
+
     /**
-     * 读文件头前 [STA_HEAD_BYTES] 字节，抽取第一张完整的内嵌 JPEG（SOI→首个 EOI）。
-     * NEF/JPG 文件头都有 EXIF 缩略图，单次 0x9431 请求即可拿到，比 0x9530 快得多。
-     * @return 完整 JPEG（以 FFD8 开头、FFD9 结尾），失败返回 null 让调用方回退 0x9530。
+     * 读文件头前 [STA_HEAD_BYTES] 字节，抽出一张完整的内嵌 JPEG。
+     *
+     * 不假定「第一个 SOI 就是缩略图」：JPG 文件第 0 字节就是主图的 SOI，
+     * 而它的 EOI 通常在 128KB 之外，按「首个 SOI → 首个 EOI」截出来的是
+     * 「主图 SOI + EXIF 头 + 缩略图 EOI」这种非法字节流。
+     * 所以按 SOI 逐个尝试：谁的 EOI 也落在头部、且长度够，就返回它。
+     * NEF 第一个 SOI 就是内嵌预览，JPG 会跳到 EXIF 里那张缩略图，两种都成立。
      */
     private suspend fun staEmbeddedThumb(handle: Int): ByteArray? {
         val head = getPartialExBytes(handle, 0L, STA_HEAD_BYTES) ?: return null
-        if (head.size < 4) return null
-        // 找首个 SOI（FF D8 FF — 确保是 JPEG 标记而非数据巧合）
-        var start = -1
-        for (i in 0..head.size - 3) {
-            if ((head[i].toInt() and 0xFF) == 0xFF &&
-                (head[i + 1].toInt() and 0xFF) == 0xD8 &&
-                (head[i + 2].toInt() and 0xFF) == 0xFF
-            ) { start = i; break }
-        }
-        if (start < 0) return null
-        // 找 SOI 之后的第一个 EOI（FF D9），确保截出的是一张完整 JPEG
-        var end = -1
-        for (i in start + 2..head.size - 2) {
-            if ((head[i].toInt() and 0xFF) == 0xFF && (head[i + 1].toInt() and 0xFF) == 0xD9) {
-                end = i + 2
-                break
-            }
-        }
-        if (end < 0) return null // 头部内嵌图被截断（极小概率），回退 0x9530
-        val jpeg = head.copyOfRange(start, end)
-        if (jpeg.size < MIN_EMBEDDED_THUMB) return null // 太小（<1KB）不像有效缩略图
-        log("STA 内嵌缩略图命中：${jpeg.size} 字节（文件头直读，省去 0x9530 分块）")
+        val jpeg = CameraStaMeta.findEmbeddedJpeg(head, MIN_EMBEDDED_THUMB) ?: return null
+        log("内嵌缩略图命中：${jpeg.size} 字节（文件头直读）")
         return jpeg
     }
 
@@ -1346,6 +1362,11 @@ class NikonCamera(
         const val STA_HEAD_BYTES = 128 * 1024
         /** 内嵌缩略图最小有效字节（<1KB 视为无效，回退 0x9530） */
         const val MIN_EMBEDDED_THUMB = 1024
+
+        /** 0x9434 没给日期时，读文件头 EXIF 补日期的字节数（EXIF/APP1 在前 64KB） */
+        const val EXIF_HEAD_BYTES = 64 * 1024
+        /** 每次列列表最多为多少张照片补读 EXIF 日期（每张一个 0x9431 往返，避免拖慢列表） */
+        const val EXIF_DATE_BUDGET = 60
 
         /** 0x952B 后等待用户在相机端确认的窗口（基准实现实证 8500ms） */
         const val HOST_CONFIRM_WAIT_MS = 8500L

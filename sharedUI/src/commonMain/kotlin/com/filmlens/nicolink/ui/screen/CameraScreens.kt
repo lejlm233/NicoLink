@@ -168,8 +168,24 @@ private fun cameraDayKey(date: String): String {
     return if (digits.length >= 8) digits.substring(0, 8) else "unknown"
 }
 
-/** 日分组 label（今天/昨天/M月d日） */
+/**
+ * 相机照片分组 key：拍摄时间缺失时（部分机身 0x9434 不给日期、文件头也没 EXIF），
+ * 按文件名序号每 100 张一组，避免整卡照片挤在一个「未知日期」标题下无法浏览。
+ */
+private fun cameraDayKey(obj: CameraObject): String {
+    val byDate = cameraDayKey(obj.captureDate)
+    if (byDate != "unknown") return byDate
+    val num = obj.filename.replace(Regex("[^0-9]"), "").takeLast(5).toIntOrNull() ?: return "unknown"
+    return "seq-${num / 100}"
+}
+
+/** 日分组 label（今天/昨天/M月d日；无日期时按文件名区段显示） */
 private fun cameraDayLabel(key: String): String {
+    if (key.startsWith("seq-")) {
+        val block = key.removePrefix("seq-").toIntOrNull() ?: return "未知日期"
+        val from = block * 100
+        return "未知日期 · 文件 %04d–%04d".format(from, from + 99)
+    }
     if (key.length != 8) return "未知日期"
     val y = key.substring(0, 4).toIntOrNull() ?: return "未知日期"
     val m = key.substring(4, 6).toIntOrNull() ?: return "未知日期"
@@ -194,7 +210,7 @@ private fun buildCameraDayGrid(objects: List<CameraObject>): List<CameraGridEntr
     val out = mutableListOf<CameraGridEntry>()
     var curKey = ""
     objects.forEach { obj ->
-        val key = cameraDayKey(obj.captureDate)
+        val key = cameraDayKey(obj)
         if (key != curKey) {
             curKey = key
             out.add(CameraGridEntry.Header(key, cameraDayLabel(key)))
@@ -340,7 +356,7 @@ fun CameraTabContent(
     }
     // 多选态不套筛选（筛选标签已隐藏），避免被筛掉的已选照片混进批量操作
     val visibleCount = if (selectMode) objects.size else
-        objects.count { formatMask(cameraDayKey(it.captureDate)) and it.formatBucket != 0 }
+        objects.count { formatMask(cameraDayKey(it)) and it.formatBucket != 0 }
     val fullDayEntries = buildCameraDayGrid(objects)
     val dayEntries = if (selectMode) fullDayEntries else filterCameraDayGrid(fullDayEntries) { formatMask(it) }
     // 大图预览只在当前筛选结果里左右切换，不越过被 JPG/RAW 筛掉的照片

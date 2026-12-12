@@ -65,7 +65,7 @@ object PtpOp {
     const val NIKON_DEVICE_READY = 0x90C8
     const val NIKON_CHANGE_CAMERA_MODE = 0x90C2
     const val NIKON_GET_VENDOR_STORAGE_IDS = 0x9209
-    const val NIKON_GET_THUMB_EX = 0x9424
+    // 注：0x9424 在尼康扩展里是 StartTracking，不是 GetThumbEx；本项目不用，故不定义。
     const val NIKON_START_LIVE_VIEW = 0x9201
     const val NIKON_END_LIVE_VIEW = 0x9202
     const val NIKON_GET_LIVE_VIEW_IMAGE = 0x9203

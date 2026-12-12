@@ -217,8 +217,11 @@ M2 早期拍照等待策略（先记拍前 handle 集合 → 轮询找新增）�
   `0x101B GetPartialObject`、`0x9805 GetObjectPropList`、`0x9803 GetObjectPropValue`。
 - 不受锁（同会话实测全绿）：
   - `0x9434 GetObjectsMetaData(storage,0,0)`：一次取全卡元数据。载荷
-    `u32 版本, u32 数量, 数量×{u32 handle, u32 size, u8 保留, u8 秒, u8 分, u8 时, u8 日, u8 月, u16 年}`。
-    Z30 实测 size 字段全 0（需逐个 0x9421 补），拍摄时间有效。
+    `u32 版本, u32 数量, 数量×{u32 handle, u32 size, u8 保留, u8 秒, u8 分, u8 时, u8 日, u8 月, u16 年}`（Z30 实测）。
+    布局随世代/固件不同（有的无版本头，时间字段年在前）：`CameraStaMeta.parse` 按
+    8/4 字节头 × 秒在前/年在前自适应，用已知句柄命中数 + 有效日期数打分选布局。
+    Z30 size 字段全 0（需逐个 0x9421 补），拍摄时间有效；Z50 等机身日期字段可能为空 →
+    读文件头 EXIF 兜底（有次数预算，避免拖慢列表）。
   - `0x9421 GetObjectSize(h)`：64 位文件大小。
   - `0x9431 GetPartialObjectEx(h, offLo, offHi, lenLo, lenHi)`：任意区间读 → 缩略图/下载都走它。
   - `0x9530 GetPartialImage(h, type, offset, maxBytes)`：机身现生成的预览 JPEG，
@@ -231,7 +234,7 @@ M2 早期拍照等待策略（先记拍前 handle 集合 → 轮询找新增）�
 - 探测规则：**只对媒体句柄（按高 8 位判型）探测**；目录句柄（0x11 段）上 0x9431 会回
   0x2009 InvalidObjectHandle，拿它当样本会误判整机会话不可用。
 - App 实现：`NikonCamera.staDirectList / loadStaMeta / staPartialImage / staFormat`。
-  列表 = 句柄按高 8 位过滤 → 0x9434 元数据（缺大小逐个 0x9421 补）→ 占位名；缩略图 = 0x9530；
+  列表 = 句柄按高 8 位过滤 → 0x9434 元数据（缺大小逐个 0x9421 补）→ 占位名；缩略图 = 0x100A（每次会话实探一次）→ 文件头内嵌 JPEG（0x9431）→ 0x9530 三段兜底；
   下载 = 0x101B 被拒（含 AccessDenied）自动回退 0x9431 分段。
 
 ### STA 拍摄（2026-11-20 实测）
@@ -249,6 +252,10 @@ M2 早期拍照等待策略（先记拍前 handle 集合 → 轮询找新增）�
 ## 6. 缩略图 / RAW
 
 - `GetThumb` 返回相机内嵌 JPEG；RAW 也常有内嵌缩略图，但个别机型对 NEF 返回错误 → UI 用 RAW 徽标兜底。
+- 缩略图不按机型分流（无白名单）：每次会话实探 `0x100A`（被拒即本会话不再发），
+  再读文件头 128KB 用 `CameraStaMeta.findEmbeddedJpeg` 逐个 SOI 找完整内嵌 JPEG
+  （JPG 会跳过主图 SOI、命中 EXIF 里那张缩略图），最后才用 `0x9530` 分块预览兜底。
+  这样 Z50 这类 0x9530 不出图的机身也能靠 0x100A / 文件头出图。
 - 下载走 `GetPartialObject`，一次 4 MiB，偏移累加；`GetObjectInfo.compressedSize` 作为总长度，为 0 时用 `GetObjectSize`。
 - RAW 判定以扩展名为主（.nef/.nrw/.dng…），不依赖格式码。
 

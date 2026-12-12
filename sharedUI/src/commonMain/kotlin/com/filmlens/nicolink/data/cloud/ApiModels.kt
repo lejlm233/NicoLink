@@ -117,6 +117,21 @@ data class SimpleResponse(
     val detail: String? = null,
 )
 
+// ── biz/submitFeedback（复用 lazyfilm-biz，需登录，content ≤ 2000 字） ──
+
+@Serializable
+data class FeedbackRequest(
+    val content: String = "",
+    /** 联系方式（云端截断 100 字）：调试上传时放机型/固件信息 */
+    val contact: String = "",
+)
+
+@Serializable
+data class FeedbackResponse(
+    val errCode: Int = -1,
+    val errMsg: String = "",
+)
+
 // ── auth/syncHeatmap（NicoLink 专属集合 nicolink_heatmap） ──
 
 @Serializable
