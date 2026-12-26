@@ -964,6 +964,9 @@ object CameraSession {
         try {
             val list = cam.listObjects()
             objects = list
+            // 刷新列表时给此前加载失败的缩略图一次重试机会：
+            // 相机刚连上/正在传输时的偶发 0x200F 或超时不应让那张图一直空着，直到重连
+            thumbFailed.clear()
             objectsDenied = list.isEmpty() && cam.lastListAccessDenied
             log("读到相机照片 ${list.size} 张")
             val free = cam.freeSpace()

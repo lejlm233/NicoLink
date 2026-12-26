@@ -76,7 +76,16 @@ private fun buildFeedbackContent(context: android.content.Context, note: String,
         appendLine("连接状态: ${state.status}")
         if (note.isNotBlank()) appendLine("备注: ${note.take(120)}")
     }
+    val persisted = runCatching {
+        val file = java.io.File(context.cacheDir, "nicolink_debug.log")
+        if (file.exists()) file.readText().takeLast(1000) else ""
+    }.getOrDefault("")
     val body = buildString {
+        // 落盘镜像里可能有「清过内存日志/重连前」的历史，一并带上便于跨会话排查
+        if (persisted.isNotBlank()) {
+            appendLine("===== 落盘日志（尾部）=====")
+            appendLine(persisted)
+        }
         appendLine("===== 调试日志（尾部）=====")
         append(CameraSession.logs.joinToString("\n"))
         if (crash.isNotBlank()) {
